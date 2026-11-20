@@ -1,0 +1,44 @@
+{
+  "name": "shipgate",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Context-aware release readiness and blast-radius guardian for Jira, Confluence, Bitbucket, Rovo, and Teamwork Graph.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "static/ui"
+  ],
+  "scripts": {
+    "preview": "npm run preview -w @shipgate/ui",
+    "build": "npm run build -w @shipgate/ui",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p static/ui/tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "shipgate:check": "tsx src/cli.ts",
+    "mcp": "tsx src/mcp/stdio.ts",
+    "smoke": "node scripts/smoke.mjs",
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build && npm run smoke"
+  },
+  "dependencies": {
+    "@forge/api": "^6.0.0",
+    "@forge/resolver": "^1.6.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.16.0",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.0.1",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.1",
+    "@types/react": "^19.0.1",
+    "@types/react-dom": "^19.0.2",
+    "eslint": "^9.16.0",
+    "happy-dom": "^16.5.0",
+    "js-yaml": "^4.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0",
+    "vitest": "^2.1.8"
+  }
+}

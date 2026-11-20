@@ -1,0 +1,11 @@
+node_modules/
+static/ui/node_modules/
+static/ui/build/
+dist/
+coverage/
+.forge/
+.env
+.env.*
+*.log
+.DS_Store
+.eslintcache

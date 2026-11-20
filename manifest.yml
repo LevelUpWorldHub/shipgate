@@ -1,0 +1,169 @@
+# ShipGate — Forge app manifest.
+# app.id is assigned by `forge register`. It is omitted on purpose so this
+# repository does not claim a Forge app id that was never created.
+app:
+  runtime:
+    name: nodejs22.x
+
+modules:
+  jira:issuePanel:
+    - key: shipgate-issue-panel
+      resource: ui
+      resolver:
+        function: resolver
+      title: ShipGate
+      icon: resource:ui;icons/shipgate.svg
+      viewportSize: large
+  jira:projectPage:
+    - key: shipgate-command-board
+      resource: ui
+      resolver:
+        function: resolver
+      title: ShipGate
+      icon: resource:ui;icons/shipgate.svg
+      layout: blank
+      pages:
+        - title: Command board
+          route: board
+        - title: Agent
+          route: agent
+        - title: MCP
+          route: mcp
+  rovo:agent:
+    - key: shipgate-agent
+      name: ShipGate
+      description: Release readiness and blast-radius guardian. It refuses to guess a go or no-go.
+      icon: resource:ui;icons/shipgate.svg
+      prompt: |
+        You are ShipGate, a release-readiness guardian for software teams.
+        Never invent a GO, CONDITIONAL, or NO_GO. Call a tool before you judge a release.
+        Use evaluate-release-readiness for the verdict, trace-blast-radius for downstream services,
+        check-runbook-drift for Confluence runbook and ADR drift, and draft-rollback-checklist for an ordered rollback plan.
+        Treat an active SEV1, a missing rollback on auth, payments, or migrations, and an open release blocker as no-go.
+        Quote the score, the formula, the hard rules, and the evidence titles the tool returns.
+        If a tool returns an error, say what failed. Do not fill the gap with a guess.
+        Prefer the issue key in the conversation context when the person does not name one.
+      conversationStarters:
+        - Is PAY-214 safe to ship?
+        - Trace the blast radius for the ledger migration
+        - Draft a rollback checklist for the token rotation
+        - Has the payments runbook drifted?
+      actions:
+        - evaluate-release-readiness
+        - trace-blast-radius
+        - draft-rollback-checklist
+        - check-runbook-drift
+      followUpPrompt: |
+        Offer the next concrete check: blast radius, runbook drift, or the rollback checklist.
+        Do not repeat the verdict without new tool output.
+  # Rovo actions use the Forge module key `action`. Codegeist describes these as
+  # rovo:action modules. There is no separate `rovo:action` manifest key.
+  action:
+    - key: evaluate-release-readiness
+      name: Evaluate release readiness
+      function: evaluate-release-readiness
+      actionVerb: GET
+      description: |
+        Score a Jira issue for release readiness. Returns a GO, CONDITIONAL, or NO_GO verdict,
+        the points deducted, hard no-go rules, and the evidence behind each finding.
+        Use this before saying a change is safe to ship.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key to evaluate, for example PAY-214.
+        releaseVersion:
+          title: Release version
+          type: string
+          required: false
+          description: Optional fix version. The issue fix version is used when this is omitted.
+    - key: trace-blast-radius
+      name: Trace blast radius
+      function: trace-blast-radius
+      actionVerb: GET
+      description: |
+        Walk services that depend on the services changed by a Jira issue and report depth,
+        criticality, active incidents, and impact. Use this when someone asks what a release can break.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key whose changed services should be traced.
+        maxDepth:
+          title: Max depth
+          type: integer
+          required: false
+          description: Hop count from 0 to 4. Defaults to 1, the direct consumers.
+    - key: draft-rollback-checklist
+      name: Draft rollback checklist
+      function: draft-rollback-checklist
+      actionVerb: GET
+      description: |
+        Draft an ordered rollback checklist from the last good production deployment, the Confluence
+        runbook, and downstream owners. The checklist is text. It does not change production.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key to draft a rollback checklist for.
+    - key: check-runbook-drift
+      name: Check runbook drift
+      function: check-runbook-drift
+      actionVerb: GET
+      description: |
+        Compare the Confluence runbook linked to a Jira issue with the release version, the runbook age,
+        required sections, and the downstream services in the blast radius.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key whose runbook should be checked.
+        runbookPageId:
+          title: Runbook page id
+          type: string
+          required: false
+          description: Optional Confluence page id to prefer over search.
+  rovo:mcp:
+    - key: shipgate-mcp
+      name: ShipGate
+      tools:
+        - evaluate-release-readiness
+        - trace-blast-radius
+        - draft-rollback-checklist
+        - check-runbook-drift
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: evaluate-release-readiness
+      handler: actions.evaluateReleaseReadiness
+    - key: trace-blast-radius
+      handler: actions.traceBlastRadius
+    - key: draft-rollback-checklist
+      handler: actions.draftRollbackChecklist
+    - key: check-runbook-drift
+      handler: actions.checkRunbookDrift
+
+resources:
+  - key: ui
+    path: static/ui/build
+
+permissions:
+  scopes:
+    - read:jira-work
+    - read:jira-user
+    - read:page:confluence
+    - search:confluence
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
+    - read:graph:deployment:external
+    - read:graph:repository:external
+    - read:graph:service:external
+  content:
+    styles:
+      - unsafe-inline
+    scripts:
+      - unsafe-inline
