@@ -34,7 +34,7 @@
     "@types/react": "^19.0.1",
     "@types/react-dom": "^19.0.2",
     "eslint": "^9.16.0",
-    "happy-dom": "^16.5.0",
+    "happy-dom": "^21.0.4",
     "js-yaml": "^4.1.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
