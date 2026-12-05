@@ -40,5 +40,9 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "linkify-it": "^5.0.2",
+    "prosemirror-view": "^1.42.3"
   }
 }
