@@ -5,7 +5,7 @@ import * as actions from '../src/actions';
 import { MCP_TOOLS } from '../src/mcp/protocol';
 
 interface Manifest {
-  app?: { id?: string; runtime?: { name?: string } };
+  app?: { id?: string; runtime?: { name?: string }; rovo?: { tag?: string; description?: string; keywords?: string[] } };
   modules: Record<string, unknown>;
   resources: { key: string; path: string }[];
   permissions: { scopes: string[] };
@@ -18,6 +18,22 @@ describe('manifest', () => {
     // Registered with `forge register` on 2026-12-24; the id must be that real ARI, never a placeholder.
     expect(manifest.app?.id).toBe('ari:cloud:ecosystem::app/6e53dcc7-4242-4911-bd15-cf574d17aa69');
     expect(manifest.app?.runtime?.name).toBe('nodejs22.x');
+  });
+
+  it('declares app.rovo metadata required by forge lint before Jan 5, 2027', () => {
+    // Covers fix commit 08b58348: forge lint requires app.rovo tag, description, and keywords.
+    const rovo = manifest.app?.rovo;
+    expect(rovo).toBeDefined();
+    expect(typeof rovo?.tag).toBe('string');
+    expect(rovo?.tag?.trim().length).toBeGreaterThan(0);
+    expect(typeof rovo?.description).toBe('string');
+    expect(rovo?.description?.trim().length).toBeGreaterThan(0);
+    expect(Array.isArray(rovo?.keywords)).toBe(true);
+    expect(rovo?.keywords?.length).toBeGreaterThan(0);
+    for (const keyword of rovo?.keywords ?? []) {
+      expect(typeof keyword).toBe('string');
+      expect(keyword.trim().length).toBeGreaterThan(0);
+    }
   });
 
   it('registers the issue panel, project page, agent, actions, and one MCP server', () => {
