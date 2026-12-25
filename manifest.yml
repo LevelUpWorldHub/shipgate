@@ -1,9 +1,9 @@
 # ShipGate — Forge app manifest.
-# app.id is assigned by `forge register`. It is omitted on purpose so this
-# repository does not claim a Forge app id that was never created.
+# app.id was assigned by `forge register` (Developer Space LevelUpWorld).
 app:
   runtime:
     name: nodejs22.x
+  id: ari:cloud:ecosystem::app/6e53dcc7-4242-4911-bd15-cf574d17aa69
 
 modules:
   jira:issuePanel:
@@ -32,7 +32,8 @@ modules:
   rovo:agent:
     - key: shipgate-agent
       name: ShipGate
-      description: Release readiness and blast-radius guardian. It refuses to guess a go or no-go.
+      description: Release readiness and blast-radius guardian. It refuses to guess a
+        go or no-go.
       icon: resource:ui;icons/shipgate.svg
       prompt: |
         You are ShipGate, a release-readiness guardian for software teams.
@@ -61,7 +62,7 @@ modules:
   action:
     - key: evaluate-release-readiness
       name: Evaluate release readiness
-      function: evaluate-release-readiness
+      function: fn-eval-readiness
       actionVerb: GET
       description: |
         Score a Jira issue for release readiness. Returns a GO, CONDITIONAL, or NO_GO verdict,
@@ -77,10 +78,11 @@ modules:
           title: Release version
           type: string
           required: false
-          description: Optional fix version. The issue fix version is used when this is omitted.
+          description: Optional fix version. The issue fix version is used when this is
+            omitted.
     - key: trace-blast-radius
       name: Trace blast radius
-      function: trace-blast-radius
+      function: fn-trace-blast
       actionVerb: GET
       description: |
         Walk services that depend on the services changed by a Jira issue and report depth,
@@ -98,7 +100,7 @@ modules:
           description: Hop count from 0 to 4. Defaults to 1, the direct consumers.
     - key: draft-rollback-checklist
       name: Draft rollback checklist
-      function: draft-rollback-checklist
+      function: fn-draft-rollback
       actionVerb: GET
       description: |
         Draft an ordered rollback checklist from the last good production deployment, the Confluence
@@ -111,7 +113,7 @@ modules:
           description: Jira issue key to draft a rollback checklist for.
     - key: check-runbook-drift
       name: Check runbook drift
-      function: check-runbook-drift
+      function: fn-runbook-drift
       actionVerb: GET
       description: |
         Compare the Confluence runbook linked to a Jira issue with the release version, the runbook age,
@@ -138,13 +140,13 @@ modules:
   function:
     - key: resolver
       handler: index.handler
-    - key: evaluate-release-readiness
+    - key: fn-eval-readiness
       handler: actions.evaluateReleaseReadiness
-    - key: trace-blast-radius
+    - key: fn-trace-blast
       handler: actions.traceBlastRadius
-    - key: draft-rollback-checklist
+    - key: fn-draft-rollback
       handler: actions.draftRollbackChecklist
-    - key: check-runbook-drift
+    - key: fn-runbook-drift
       handler: actions.checkRunbookDrift
 
 resources:
@@ -156,6 +158,7 @@ permissions:
     - read:jira-work
     - read:jira-user
     - read:page:confluence
+    - read:label:confluence
     - search:confluence
     - read:graph:issue:jira
     - read:graph:pull-request:external

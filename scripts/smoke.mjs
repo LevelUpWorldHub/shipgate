@@ -19,12 +19,14 @@ if (leaked.length > 0) {
 }
 
 const manifest = yaml.load(readFileSync('manifest.yml', 'utf8'));
-if (manifest.app?.id) throw new Error('manifest.yml must not invent a Forge app id.');
+if (manifest.app?.id !== 'ari:cloud:ecosystem::app/6e53dcc7-4242-4911-bd15-cf574d17aa69') {
+  throw new Error('manifest.yml must carry the registered Forge app id.');
+}
 if (!statSync(join(buildDir, 'icons/shipgate.svg')).isFile()) {
   throw new Error('ShipGate icon was not copied into the Forge resource.');
 }
 
-console.log(`smoke ok: ${assets.length} js assets, fixture strings absent, manifest has no app id`);
+console.log(`smoke ok: ${assets.length} js assets, fixture strings absent, manifest has the registered app id`);
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {

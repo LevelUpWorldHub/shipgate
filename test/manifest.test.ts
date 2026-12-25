@@ -14,8 +14,9 @@ interface Manifest {
 const manifest = yaml.load(readFileSync('manifest.yml', 'utf8')) as Manifest;
 
 describe('manifest', () => {
-  it('does not invent a Forge app id and targets a current Node runtime', () => {
-    expect(manifest.app?.id).toBeUndefined();
+  it('carries only the registered Forge app id and targets a current Node runtime', () => {
+    // Registered with `forge register` on 2026-12-24; the id must be that real ARI, never a placeholder.
+    expect(manifest.app?.id).toBe('ari:cloud:ecosystem::app/6e53dcc7-4242-4911-bd15-cf574d17aa69');
     expect(manifest.app?.runtime?.name).toBe('nodejs22.x');
   });
 
