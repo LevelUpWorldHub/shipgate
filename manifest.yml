@@ -4,6 +4,14 @@ app:
   runtime:
     name: nodejs22.x
   id: ari:cloud:ecosystem::app/6e53dcc7-4242-4911-bd15-cf574d17aa69
+  rovo:
+    tag: shipgate
+    description: Release readiness gate and blast-radius scorer for Jira and Confluence
+    keywords:
+      - release-gate
+      - blast-radius
+      - jira
+      - deploy
 
 modules:
   jira:issuePanel:
