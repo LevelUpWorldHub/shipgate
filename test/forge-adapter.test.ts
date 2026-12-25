@@ -5,6 +5,16 @@ const calls: string[] = [];
 vi.mock('@forge/api', () => ({
   default: {
     asApp: () => ({
+      requestJira: async (path: string) => {
+        calls.push(`app jira ${String(path)}`);
+        return { status: 500, json: async () => ({}) };
+      },
+      requestConfluence: async (path: string) => {
+        calls.push(`app confluence ${String(path)}`);
+        return { status: 500, json: async () => ({}) };
+      },
+    }),
+    asUser: () => ({
       requestJira: async (path: string, init?: { method?: string }) => {
         calls.push(`jira ${init?.method ?? 'GET'} ${String(path)}`);
         return { status: 404, json: async () => ({ errorMessages: ['missing'] }) };
@@ -13,8 +23,6 @@ vi.mock('@forge/api', () => ({
         calls.push(`confluence ${String(path)}`);
         return { status: 200, json: async () => ({ results: [] }) };
       },
-    }),
-    asUser: () => ({
       requestTeamworkGraph: async () => {
         calls.push('twg');
         return { status: 200, json: async () => ({ data: {} }) };
@@ -30,7 +38,7 @@ describe('forge adapter', () => {
     calls.length = 0;
   });
 
-  it('requests the issue with asApp and stops on 404 before Teamwork Graph', async () => {
+  it('requests the issue as the user and stops on 404 before Teamwork Graph', async () => {
     const { createForgeShipGateClient } = await import('../src/graph/teamworkGraph');
     const client = await createForgeShipGateClient();
     const bundle = await client.loadIssueBundle('PAY-214', { cloudId: 'cloud-1' });
