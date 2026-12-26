@@ -2,9 +2,13 @@ import { parseInput } from './app/input';
 import { resolveClient, runNamedAction } from './app/service';
 import type { ActionResult } from './domain/types';
 import { ShipGateError } from './domain/types';
+import { isLicensed, unlicensedError } from './license.js';
 
 async function dispatch(action: string, payload: unknown, context?: unknown): Promise<ActionResult> {
   try {
+    if (!isLicensed(context)) {
+      return { ok: false, action, issueKey: null, dataSource: null, summary: unlicensedError().message, error: unlicensedError() };
+    }
     const input = parseInput(payload, context);
     if (!input.issueKey) {
       return {

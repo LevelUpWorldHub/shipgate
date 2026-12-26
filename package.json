@@ -15,18 +15,24 @@
     "build": "npm run build -w @shipgate/ui",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p static/ui/tsconfig.json",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:sentinel",
     "shipgate:check": "tsx src/cli.ts",
     "mcp": "tsx src/mcp/stdio.ts",
     "smoke": "node scripts/smoke.mjs",
-    "verify": "npm run typecheck && npm run lint && npm test && npm run build && npm run smoke"
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build && npm run smoke",
+    "test:sentinel": "node --experimental-test-module-mocks --test 'test/sentinel/*.test.js'"
   },
   "dependencies": {
     "@forge/api": "^6.0.0",
-    "@forge/resolver": "^1.6.6"
+    "@forge/bridge": "^5.17.0",
+    "@forge/kvs": "^2.1.5",
+    "@forge/resolver": "^1.6.6",
+    "@forge/teamwork-graph": "^5.5.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.16.0",
+    "@forge/manifest": "^13.11.0",
+    "@forge/react": "^12.6.2",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.0.1",
     "@types/js-yaml": "^4.0.9",
@@ -34,6 +40,8 @@
     "@types/react": "^19.0.1",
     "@types/react-dom": "^19.0.2",
     "eslint": "^9.16.0",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
     "happy-dom": "^21.0.4",
     "js-yaml": "^4.1.0",
     "tsx": "^4.19.2",
@@ -43,6 +51,8 @@
   },
   "overrides": {
     "linkify-it": "^5.0.2",
-    "prosemirror-view": "^1.42.3"
+    "prosemirror-view": "^1.42.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   }
 }
