@@ -2,7 +2,9 @@
  * Teamwork Graph + Jira + Confluence ingestion.
  *
  * Live calls:
- * - Jira and Confluence use `api.asApp().requestJira` / `requestConfluence`.
+ * - Jira and Confluence use `api.asUser().requestJira` / `requestConfluence`, so a
+ *   caller only sees issues and pages they can browse. There is no background
+ *   trigger in this app, so no read needs the app principal.
  * - Teamwork Graph uses `api.asUser().requestTeamworkGraph`. Forge does not
  *   allow the app principal to query the graph; the documented entry point
  *   is the user-scoped client. Curated fields are used (raw Cypher is closed
@@ -216,7 +218,7 @@ export function createClient(api: ProductApi): ShipGateClient {
 }
 
 /**
- * Forge runtime adapter. Jira and Confluence are app-scoped.
+ * Forge runtime adapter. Jira and Confluence are user-scoped (security gate point 2).
  * Teamwork Graph is user-scoped — see the file header.
  */
 export async function createForgeShipGateClient(): Promise<ShipGateClient> {
@@ -224,7 +226,7 @@ export async function createForgeShipGateClient(): Promise<ShipGateClient> {
   const product: ProductApi = {
     async getIssue(issueKey) {
       const key = assertIssueKey(issueKey);
-      const response = await api.asApp().requestJira(
+      const response = await api.asUser().requestJira(
         route`/rest/api/3/issue/${key}?fields=${ISSUE_FIELDS}`,
         { headers: { Accept: 'application/json' } },
       );
@@ -232,13 +234,13 @@ export async function createForgeShipGateClient(): Promise<ShipGateClient> {
     },
     async getRemoteLinks(issueKey) {
       const key = assertIssueKey(issueKey);
-      const response = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/remotelink`, {
+      const response = await api.asUser().requestJira(route`/rest/api/3/issue/${key}/remotelink`, {
         headers: { Accept: 'application/json' },
       });
       return readBody(response);
     },
     async searchJira(jql) {
-      const response = await api.asApp().requestJira(route`/rest/api/3/search/jql`, {
+      const response = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
         method: 'POST',
         headers: ACCEPT,
         body: JSON.stringify({ jql, maxResults: 20, fields: ['summary', 'status', 'issuetype', 'priority', 'labels', 'components', 'fixVersions', 'updated'] }),
@@ -246,21 +248,21 @@ export async function createForgeShipGateClient(): Promise<ShipGateClient> {
       return readBody(response);
     },
     async searchConfluence(cql) {
-      const response = await api.asApp().requestConfluence(route`/wiki/rest/api/search?cql=${cql}&limit=10`, {
+      const response = await api.asUser().requestConfluence(route`/wiki/rest/api/search?cql=${cql}&limit=10`, {
         headers: { Accept: 'application/json' },
       });
       return readBody(response);
     },
     async getPage(pageId) {
       const id = assertPageId(pageId);
-      const response = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${id}?body-format=storage`, {
+      const response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages/${id}?body-format=storage`, {
         headers: { Accept: 'application/json' },
       });
       return readBody(response);
     },
     async getPageLabels(pageId) {
       const id = assertPageId(pageId);
-      const response = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${id}/labels`, {
+      const response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages/${id}/labels`, {
         headers: { Accept: 'application/json' },
       });
       return readBody(response);
