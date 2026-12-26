@@ -118,17 +118,36 @@ test('license: a client-sent license flag does not unlock an inactive license', 
   assert.match(r.error, /not licensed/i);
 });
 
-test('license: active, trial, and missing (development) licenses serve the project view', async () => {
-  for (const license of [ACTIVE, TRIAL, undefined]) {
+test('license: active and trial licenses serve the project view; a missing license is refused', async () => {
+  delete process.env.LICENSE_DEV_OVERRIDE;
+  for (const license of [ACTIVE, TRIAL]) {
     const r = await call('getProjectView', { projectKey: 'PROJ' }, 'member', license);
     assert.equal(r.ok, true, JSON.stringify(license));
+  }
+  for (const license of [undefined, null, false, 'inactive']) {
+    const r = await call('getProjectView', { projectKey: 'PROJ' }, 'member', license);
+    assert.equal(r.ok, false, JSON.stringify(license));
+    assert.match(r.error, /not licensed/i);
+  }
+});
+
+test('license: LICENSE_DEV_OVERRIDE=1 unlocks a missing license in development only', async () => {
+  process.env.LICENSE_DEV_OVERRIDE = '1';
+  try {
+    const r = await call('getProjectView', { projectKey: 'PROJ' }, 'member', undefined);
+    assert.equal(r.ok, true);
+    const inactive = await call('getProjectView', { projectKey: 'PROJ' }, 'member', INACTIVE);
+    assert.equal(inactive.ok, false);
+  } finally {
+    delete process.env.LICENSE_DEV_OVERRIDE;
   }
 });
 
 test('license: getLicenseStatus reports inactive, trial, and development states', async () => {
   assert.equal((await call('getLicenseStatus', {}, 'member', INACTIVE)).value.license.state, 'inactive');
   assert.equal((await call('getLicenseStatus', {}, 'member', TRIAL)).value.license.state, 'trial');
-  assert.equal((await call('getLicenseStatus', {}, 'member', undefined)).value.license.state, 'development');
+  delete process.env.LICENSE_DEV_OVERRIDE;
+  assert.equal((await call('getLicenseStatus', {}, 'member', undefined)).value.license.state, 'missing');
 });
 
 test('license: the license check does not bypass the browse check', async () => {

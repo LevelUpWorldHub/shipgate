@@ -24,7 +24,7 @@ import {
   canAdminister,
   canBrowseProject,
 } from './runtime/access.js';
-import { isLicensed, readLicense, UNLICENSED_MESSAGE } from '../license.js';
+import { isLicensed, licenseContext, readLicense, UNLICENSED_MESSAGE } from '../license.js';
 
 const resolver = new Resolver();
 
@@ -237,7 +237,7 @@ resolver.define('getLicenseStatus', async ({ context }) => ({ license: readLicen
 export const handler = resolver.getDefinitions();
 
 export async function scheduledScan(event, context) {
-  if (!isLicensed(context ?? event)) {
+  if (!isLicensed(licenseContext(event, context))) {
     console.warn('scheduledScan: skipped because the app license is inactive');
     return;
   }
@@ -262,7 +262,7 @@ export async function scheduledScan(event, context) {
 }
 
 export async function scheduledDigest(event, context) {
-  if (!isLicensed(context ?? event)) {
+  if (!isLicensed(licenseContext(event, context))) {
     console.warn('scheduledDigest: skipped because the app license is inactive');
     return;
   }
@@ -274,8 +274,9 @@ export async function scheduledDigest(event, context) {
   }
 }
 
-export async function onIssueEvent(event) {
-  if (!isLicensed(event)) {
+export async function onIssueEvent(event, context) {
+  // License is checked before any KVS read or write.
+  if (!isLicensed(licenseContext(event, context))) {
     console.warn('onIssueEvent: skipped because the app license is inactive');
     return;
   }
@@ -472,8 +473,10 @@ export async function actionWriteDigest(payload, context) {
   return { written: Boolean(result.ok), error: result.error || null, page: result.page || null };
 }
 
-export async function onConnectionChange(event) {
-  if (!isLicensed(event)) {
+export async function onConnectionChange(event, context) {
+  // License is checked before any KVS read or write. The graph:connector
+  // manifest schema has no filter.appIsLicensed, so this check is the enforcement.
+  if (!isLicensed(licenseContext(event, context))) {
     console.warn('onConnectionChange: skipped because the app license is inactive');
     return;
   }

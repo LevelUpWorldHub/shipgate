@@ -74,7 +74,7 @@ const app = await import('../../src/sentinel/index.js');
 async function call(functionKey, payload, accountId) {
   currentUser = accountId;
   try {
-    const value = await app.handler({ call: { functionKey, payload } }, { principal: { accountId } });
+    const value = await app.handler({ call: { functionKey, payload } }, { principal: { accountId }, license: { active: true, type: 'COMMERCIAL' } });
     return { ok: true, value };
   } catch (error) {
     return { ok: false, error: String(error?.message || error) };
@@ -82,7 +82,7 @@ async function call(functionKey, payload, accountId) {
 }
 async function action(name, payload, accountId) {
   currentUser = accountId;
-  return app[name](payload, { accountId });
+  return app[name](payload, { accountId, license: { active: true, type: 'COMMERCIAL' } });
 }
 
 beforeEach(() => {
@@ -168,7 +168,7 @@ test('point 2: project lists only include projects the caller can browse', async
   const r = await call('getProjectView', { projectKey: 'PROJ' }, 'member');
   assert.deepEqual(r.value.config.projects, ['PROJ']);
   currentUser = 'member';
-  const c = await app.handler({ call: { functionKey: 'getConfluenceView', payload: {} } }, { principal: { accountId: 'member' } });
+  const c = await app.handler({ call: { functionKey: 'getConfluenceView', payload: {} } }, { principal: { accountId: 'member' }, license: { active: true, type: 'COMMERCIAL' } });
   assert.deepEqual(c.projects.map((p) => p.projectKey), ['PROJ']);
   assert.deepEqual(c.config.projects, ['PROJ']);
   const h = await action('actionProjectHealth', {}, 'member');

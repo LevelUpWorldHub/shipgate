@@ -461,7 +461,6 @@ permissions:
     - read:graph:page:confluence
     - read:object:jira
     - write:object:jira
-    - delete:object:jira
   external:
     fetch:
       backend:

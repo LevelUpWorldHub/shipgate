@@ -1,10 +1,19 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { evaluateReleaseReadiness } from '../src/actions';
 import { handleMessage } from '../src/mcp/protocol';
 
+// The local stdio MCP server runs outside Forge and has no license context.
+// It only works when the development override is set explicitly.
 describe('MCP protocol', () => {
+  const savedOverride = process.env.LICENSE_DEV_OVERRIDE;
+  beforeAll(() => { process.env.LICENSE_DEV_OVERRIDE = '1'; });
+  afterAll(() => {
+    if (savedOverride === undefined) delete process.env.LICENSE_DEV_OVERRIDE;
+    else process.env.LICENSE_DEV_OVERRIDE = savedOverride;
+  });
+
   it('lists the four ShipGate tools and returns the same verdict as the action handler', async () => {
     const listed = await handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
     const tools = (listed?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
@@ -22,7 +31,7 @@ describe('MCP protocol', () => {
     });
     const text = (viaMcp?.result as { content: { text: string }[] }).content[0].text;
     const parsed = JSON.parse(text) as { assessment: { verdict: string; score: number } };
-    const direct = await evaluateReleaseReadiness({ issueKey: 'PAY-214', fixture: true });
+    const direct = await evaluateReleaseReadiness({ issueKey: 'PAY-214', fixture: true }, { license: { active: true, type: 'COMMERCIAL' } });
     expect(parsed.assessment.verdict).toBe(direct.assessment?.verdict);
     expect(parsed.assessment.score).toBe(direct.assessment?.score);
   });

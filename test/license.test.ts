@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'js-yaml';
 
 vi.mock('@forge/api', () => ({
@@ -23,7 +23,7 @@ vi.mock('@forge/resolver', () => {
   return { default: Resolver };
 });
 
-import { readLicense, isLicensed, UNLICENSED_CODE } from '../src/license.js';
+import { readLicense, isLicensed, licenseContext, TRIAL_UNLOCKS_PAID, UNLICENSED_CODE } from '../src/license.js';
 import * as index from '../src/index';
 import * as actions from '../src/actions';
 
@@ -33,6 +33,8 @@ const handler = index.handler as unknown as Handler;
 const ACTIVE = { active: true, type: 'COMMERCIAL' };
 const TRIAL = { active: true, type: 'COMMERCIAL', isEvaluation: true, trialEndDate: '2027-01-31' };
 const INACTIVE = { active: false, type: 'COMMERCIAL' };
+
+afterEach(() => { delete process.env.LICENSE_DEV_OVERRIDE; });
 
 describe('license state', () => {
   it('treats an active commercial license as licensed', () => {
@@ -46,9 +48,38 @@ describe('license state', () => {
     expect(readLicense({ license: {} })).toMatchObject({ licensed: false, state: 'inactive' });
     expect(readLicense({ license: { active: 'true' } })).toMatchObject({ licensed: false });
   });
-  it('treats a missing license (development, unlisted, custom environment) as development', () => {
+  it('fails closed when the license is missing, null, or not an object', () => {
+    delete process.env.LICENSE_DEV_OVERRIDE;
+    for (const ctx of [undefined, null, {}, { license: undefined }, { license: null }, { license: false }, { license: 'inactive' }, { license: 0 }, { license: [] }]) {
+      expect(readLicense(ctx), JSON.stringify(ctx)).toMatchObject({ licensed: false, state: 'missing' });
+    }
+    expect(readLicense({ license: false })).toMatchObject({ licensed: false });
+  });
+  it('unlocks development only with the explicit LICENSE_DEV_OVERRIDE=1 flag', () => {
+    delete process.env.LICENSE_DEV_OVERRIDE;
+    expect(readLicense({})).toMatchObject({ licensed: false });
+    for (const value of ['true', 'yes', '0', '']) {
+      process.env.LICENSE_DEV_OVERRIDE = value;
+      expect(readLicense({}), value).toMatchObject({ licensed: false, state: 'missing' });
+    }
+    process.env.LICENSE_DEV_OVERRIDE = '1';
     expect(readLicense({})).toMatchObject({ licensed: true, state: 'development' });
     expect(readLicense(undefined)).toMatchObject({ licensed: true, state: 'development' });
+    // The override never turns an explicit inactive license into a licensed one.
+    expect(readLicense({ license: { active: false } })).toMatchObject({ licensed: false, state: 'inactive' });
+    delete process.env.LICENSE_DEV_OVERRIDE;
+  });
+  it('keeps trial and evaluation licenses on the documented TRIAL_UNLOCKS_PAID policy', () => {
+    expect(TRIAL_UNLOCKS_PAID).toBe(true);
+    expect(readLicense({ license: TRIAL }).licensed).toBe(TRIAL_UNLOCKS_PAID);
+    expect(readLicense({ license: { active: true, type: 'TRIAL' } }).licensed).toBe(TRIAL_UNLOCKS_PAID);
+    expect(readLicense({ license: { active: false, isEvaluation: true } })).toMatchObject({ licensed: false });
+  });
+  it('picks the license from the context argument of (event, context) handlers', () => {
+    expect(isLicensed(licenseContext({}, { license: INACTIVE }))).toBe(false);
+    expect(isLicensed(licenseContext({ license: ACTIVE }, { license: INACTIVE }))).toBe(false);
+    expect(isLicensed(licenseContext({ license: ACTIVE }, {}))).toBe(true);
+    expect(isLicensed(licenseContext({}, {}))).toBe(false);
   });
   it('reads the license from the platform context, including a nested trigger context', () => {
     expect(isLicensed({ context: { license: INACTIVE } })).toBe(false);
@@ -83,18 +114,21 @@ describe('ShipGate paid features are gated server-side', () => {
     expect(result.error?.code).toBe(UNLICENSED_CODE);
   });
 
-  it('serves paid features for active, trial, and development licenses', async () => {
-    for (const license of [ACTIVE, TRIAL, undefined]) {
-      const ctx = license ? { license } : {};
-      const result = await call('getReleaseAssessment', { issueKey: 'PAY-214', fixture: true }, ctx);
+  it('serves paid features for active and trial licenses, and refuses a missing license', async () => {
+    for (const license of [ACTIVE, TRIAL]) {
+      const result = await call('getReleaseAssessment', { issueKey: 'PAY-214', fixture: true }, { license });
       expect(result.ok).toBe(true);
     }
+    delete process.env.LICENSE_DEV_OVERRIDE;
+    const missing = await call('getReleaseAssessment', { issueKey: 'PAY-214', fixture: true }, {});
+    expect(missing.ok).toBe(false);
+    expect(missing.error?.code).toBe(UNLICENSED_CODE);
   });
 
   it('always reports the license status so the UI can show the unlicensed state', async () => {
     expect(await call('getLicenseStatus', {}, { license: INACTIVE })).toMatchObject({ ok: true, license: { licensed: false, state: 'inactive' } });
     expect(await call('getLicenseStatus', {}, { license: TRIAL })).toMatchObject({ ok: true, license: { licensed: true, state: 'trial' } });
-    expect(await call('getLicenseStatus', {}, {})).toMatchObject({ ok: true, license: { licensed: true, state: 'development' } });
+    expect(await call('getLicenseStatus', {}, {})).toMatchObject({ ok: true, license: { licensed: false, state: 'missing' } });
   });
 
   it('refuses Rovo actions when the license is inactive and serves them when active', async () => {

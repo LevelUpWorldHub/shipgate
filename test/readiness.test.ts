@@ -192,28 +192,30 @@ describe('policy edges', () => {
   });
 });
 
+const LICENSED = { license: { active: true, type: 'COMMERCIAL' } };
+
 describe('actions and input', () => {
   it('falls back to the Jira context issue key', async () => {
     const result = await evaluateReleaseReadiness(
       { fixture: true },
-      { jira: { url: 'https://pay.example.atlassian.net/browse/PAY-310' } },
+      { jira: { url: 'https://pay.example.atlassian.net/browse/PAY-310' }, license: { active: true, type: 'COMMERCIAL' } },
     );
     expect(result.ok).toBe(true);
     expect(result.assessment?.verdict).toBe('GO');
   });
 
   it('rejects a numeric issue key instead of guessing', async () => {
-    const result = await evaluateReleaseReadiness({ issueKey: 214, fixture: true });
+    const result = await evaluateReleaseReadiness({ issueKey: 214, fixture: true }, LICENSED);
     expect(result.ok).toBe(false);
     expect(result.error?.code).toBe('BAD_ISSUE_KEY');
   });
 
   it('traces, drafts, and checks drift through the same handlers', async () => {
-    const blast = await traceBlastRadius({ issueKey: 'PAY-214', fixture: true, maxDepth: 1 });
+    const blast = await traceBlastRadius({ issueKey: 'PAY-214', fixture: true, maxDepth: 1 }, LICENSED);
     expect(blast.blast?.nodes.filter((node) => node.depth > 0)).toHaveLength(3);
-    const checklist = await draftRollbackChecklist({ issueKey: 'PAY-214', fixture: true });
+    const checklist = await draftRollbackChecklist({ issueKey: 'PAY-214', fixture: true }, LICENSED);
     expect(checklist.checklist?.markdown).toContain('token-service');
-    const drift = await checkRunbookDrift({ issueKey: 'PAY-214', fixture: true });
+    const drift = await checkRunbookDrift({ issueKey: 'PAY-214', fixture: true }, LICENSED);
     expect(drift.drift?.items.map((item) => item.code)).toContain('RUNBOOK_STALE');
   });
 
