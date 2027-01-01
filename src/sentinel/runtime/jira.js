@@ -32,26 +32,23 @@ async function readBody(response) {
 export function createJiraClient({ preferUser = false } = {}) {
   async function call(url, options) {
     return withRetry(async () => {
-      const principals = preferUser ? ['user', 'app'] : ['app'];
-      let lastError;
-      for (const principal of principals) {
-        try {
-          const client = principal === 'user' ? api.asUser() : api.asApp();
-          const response = await client.requestJira(url, options);
-          if (response.status >= 500 || response.status === 429) {
-            const error = new Error(`Jira responded ${response.status}`);
-            error.status = response.status;
-            error.retryable = true;
-            lastError = error;
-            continue;
-          }
-          return await readBody(response);
-        } catch (error) {
-          if (error.status && error.status < 500 && error.status !== 429) throw error;
-          lastError = error;
+      // A user request never switches to the app principal. Retries keep the same principal.
+      try {
+        const client = preferUser ? api.asUser() : api.asApp();
+        const response = await client.requestJira(url, options);
+        if (response.status >= 500 || response.status === 429) {
+          const error = new Error(`Jira responded ${response.status}`);
+          error.status = response.status;
+          error.retryable = true;
+          throw error;
         }
+        return await readBody(response);
+      } catch (original) {
+        if (original?.status && original.status < 500 && original.status !== 429) throw original;
+        const error = original instanceof Error ? original : new Error(String(original || 'Jira request failed'));
+        error.retryable = true;
+        throw error;
       }
-      throw lastError || new Error('Jira request failed');
     }, { retries: 2, timeoutMs: 20000, label: 'Jira' });
   }
 
