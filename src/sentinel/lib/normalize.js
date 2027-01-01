@@ -1,3 +1,5 @@
+import { normalizeIssueKey, normalizeProjectKey, projectKeyFromIssueKey } from './ids.js';
+
 function categoryOf(status) {
   return status?.statusCategory?.key || status?.statusCategory?.name?.toLowerCase() || null;
 }
@@ -79,9 +81,20 @@ export function normalizeSprint(sprint) {
   };
 }
 
+/** True when an issue belongs to the requested project. */
+export function belongsToProject(issue, projectKey) {
+  const project = normalizeProjectKey(projectKey);
+  if (!project || typeof issue?.key !== 'string' || normalizeIssueKey(issue.key) !== issue.key) return false;
+  if (projectKeyFromIssueKey(issue.key) !== project) return false;
+  const owner = issue.fields?.project?.key;
+  return owner === undefined || owner === project;
+}
+
 export function normalizeProject(raw) {
   const storyPointFieldId = raw?.storyPointFieldId || null;
-  const issues = (raw?.issues || []).map((issue) => normalizeIssue(issue, { storyPointFieldId }));
+  const issues = (raw?.issues || [])
+    .filter((issue) => belongsToProject(issue, raw?.projectKey))
+    .map((issue) => normalizeIssue(issue, { storyPointFieldId }));
   return {
     projectKey: raw?.projectKey,
     sprint: normalizeSprint(raw?.sprint),

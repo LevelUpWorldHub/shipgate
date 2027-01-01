@@ -2,7 +2,7 @@
 import api, { default as forgeApi } from '@forge/api';
 const { route } = forgeApi;
 import { adfDoc } from '../lib/adf.js';
-import { discoverStoryPointField } from '../lib/normalize.js';
+import { belongsToProject, discoverStoryPointField } from '../lib/normalize.js';
 import { withRetry } from '../lib/selfheal.js';
 
 async function readBody(response) {
@@ -73,15 +73,20 @@ export function createJiraClient({ preferUser = false } = {}) {
     return issues.slice(0, 100);
   }
 
-  async function sprintIssues(sprintId, fields) {
+  async function sprintIssues(sprintId, projectKey, fields) {
     const issues = [];
+    const jql = 'project = ' + projectKey;
     let startAt = 0;
-    while (issues.length < 100) {
-      const page = await call(route`/rest/agile/1.0/sprint/${sprintId}/issue?maxResults=50&startAt=${startAt}&fields=${fields.join(',')}`);
+    // Shared boards can contain other projects' issues. Filter on the server and again here.
+    for (let pageNumber = 0; pageNumber < 20 && issues.length < 100; pageNumber += 1) {
+      const page = await call(route`/rest/agile/1.0/sprint/${sprintId}/issue?maxResults=50&startAt=${startAt}&fields=${fields.join(',')}&jql=${jql}`);
       const batch = page.issues || [];
-      issues.push(...batch);
-      if (!batch.length || issues.length >= (page.total || issues.length)) break;
+      issues.push(...batch.filter((issue) => belongsToProject(issue, projectKey)));
       startAt += batch.length;
+      if (!batch.length || page.isLast === true) break;
+      if (typeof page.total === 'number') {
+        if (startAt >= page.total) break;
+      } else if (batch.length < 50) break;
     }
     return issues.slice(0, 100);
   }
@@ -114,12 +119,12 @@ export function createJiraClient({ preferUser = false } = {}) {
         const sprints = await call(route`/rest/agile/1.0/board/${board.id}/sprint?state=active&maxResults=5`);
         sprint = (sprints.values || [])[0] || null;
       }
-      const fieldList = ['summary', 'status', 'assignee', 'updated', 'created', 'issuetype', 'priority', 'labels', 'issuelinks'];
+      const fieldList = ['project', 'summary', 'status', 'assignee', 'updated', 'created', 'issuetype', 'priority', 'labels', 'issuelinks'];
       if (storyPointFieldId) fieldList.push(storyPointFieldId);
       const issues = sprint
-        ? await sprintIssues(sprint.id, fieldList)
+        ? await sprintIssues(sprint.id, projectKey, fieldList)
         : await search(`project = ${projectKey} AND statusCategory != Done ORDER BY updated ASC`, fieldList);
-      return { projectKey, sprint, issues, storyPointFieldId };
+      return { projectKey, sprint, issues: issues.filter((issue) => belongsToProject(issue, projectKey)), storyPointFieldId };
     },
 
     async execute(operation) {
