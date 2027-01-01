@@ -39,7 +39,17 @@ export async function canBrowseProject(context, projectKey) {
   }
 }
 
-/** True when the calling user is a Jira admin, or a project admin of projectKey. */
+/** True only when the calling user has the global Jira ADMINISTER permission. */
+export async function canAdministerApp(context) {
+  if (!context?.accountId) return false;
+  try {
+    return granted(await myPermissions(null, 'ADMINISTER'), 'ADMINISTER');
+  } catch {
+    return false;
+  }
+}
+
+/** Per-project administration: true for a Jira admin, or a project admin of projectKey. */
 export async function canAdminister(context, projectKey) {
   if (!context?.accountId) return false;
   try {
@@ -61,4 +71,5 @@ export async function browsableProjects(context, projectKeys) {
 }
 
 export const DENIED_BROWSE = 'You do not have permission to view this project in Sprint Sentinel.';
+export const DENIED_APP_ADMIN = 'Only a Jira admin can change app-wide Sprint Sentinel settings or publish the digest.';
 export const DENIED_ADMIN = 'Only a Jira admin or a project admin can change Sprint Sentinel settings.';

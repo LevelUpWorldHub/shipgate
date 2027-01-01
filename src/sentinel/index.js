@@ -19,9 +19,11 @@ import { shouldRescan } from './lib/time.js';
 import { createRuntime } from './runtime/deps.js';
 import {
   DENIED_ADMIN,
+  DENIED_APP_ADMIN,
   DENIED_BROWSE,
   browsableProjects,
   canAdminister,
+  canAdministerApp,
   canBrowseProject,
 } from './runtime/access.js';
 import { isLicensed, licenseContext, readLicense, UNLICENSED_MESSAGE } from '../license.js';
@@ -169,7 +171,7 @@ resolver.define('setWatch', async ({ payload, context }) => {
 
 resolver.define('saveSettings', async ({ payload, context }) => {
   if (!isLicensed(context)) throw new Error(UNLICENSED_MESSAGE);
-  if (!(await canAdminister(context, projectFromContext(context, payload)))) throw new Error(DENIED_ADMIN);
+  if (!(await canAdministerApp(context))) throw new Error(DENIED_APP_ADMIN);
   const runtime = await createRuntime();
   await saveSettings({
     store: runtime.store,
@@ -207,7 +209,7 @@ resolver.define('decide', async ({ payload, context }) => {
 resolver.define('writeDigest', async ({ payload, context }) => {
   if (!isLicensed(context)) throw new Error(UNLICENSED_MESSAGE);
   const projectKey = projectFromContext(context, payload);
-  if (!(await canAdminister(context, projectKey))) throw new Error(DENIED_ADMIN);
+  if (!(await canAdministerApp(context))) throw new Error(DENIED_APP_ADMIN);
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
   if (payload?.spaceKey) {
     await saveSettings({ store: runtime.store, spaceKey: payload.spaceKey });
@@ -465,7 +467,7 @@ export async function actionWriteDigest(payload, context) {
   if (!requireConfirm(payload)) {
     return { written: false, error: 'Refused. Ask the user before publishing a Confluence page, then call again with confirm true.' };
   }
-  if (!(await canAdminister(context, projectFromContext(context, payload)))) return { written: false, error: DENIED_ADMIN };
+  if (!(await canAdministerApp(context))) return { written: false, error: DENIED_APP_ADMIN };
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
   if (payload?.spaceKey) await saveSettings({ store: runtime.store, spaceKey: payload.spaceKey });
   const projectKey = projectFromContext(context, payload);

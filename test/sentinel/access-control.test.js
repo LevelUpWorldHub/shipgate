@@ -34,6 +34,9 @@ function userClient() {
       if (u.startsWith('/rest/api/3/mypermissions')) {
         state.permissionCalls.push({ user: currentUser, url: u });
         if (state.permissionDown) return jsonResponse(503, {});
+        if (state.permissionMode === 'throw') throw new Error('timeout');
+        if (state.permissionMode === 'malformed') return jsonResponse(200, {});
+        if (state.permissionMode === 'string') return jsonResponse(200, { permissions: { ADMINISTER: { havePermission: 'true' } } });
         const parsed = Object.fromEntries((u.split('?')[1] || '').split('&').filter(Boolean).map((pair) => pair.split('=').map(decodeURIComponent))); const q = { get: (k) => parsed[k] ?? null };
         const project = q.get('projectKey');
         const names = (q.get('permissions') || '').split(',');
@@ -89,6 +92,7 @@ beforeEach(() => {
   kv.clear();
   state.permissionCalls = [];
   state.permissionDown = false;
+  state.permissionMode = null;
   state.users = {
     admin: { globalAdmin: true, browse: new Set(['PROJ', 'SECRET']), projectAdmin: new Set() },
     projadmin: { browse: new Set(['PROJ']), projectAdmin: new Set(['PROJ']) },
@@ -128,13 +132,81 @@ test('point 1: writeDigest with a spaceKey by a non-admin does not change settin
   assert.equal(kv.get('config').spaceKey, 'TEAM');
 });
 
-test('point 1: Jira admins and project admins can save settings', async () => {
-  const a = await call('saveSettings', { spaceKey: 'DOCS', projectKey: 'PROJ' }, 'admin');
+test('point 1: a project admin without global admin cannot change the digest space or thresholds', async () => {
+  const before = JSON.stringify([...kv]);
+  const payloads = [
+    { spaceKey: 'ATTACKER', projectKey: 'PROJ', stalledInProgressDays: '1', overloadIssueCount: 2 },
+    { spaceKey: 'ATTACKER', context: { jira: { projectKey: 'PROJ' } } },
+    { projectKey: 'PROJ', stalledInProgressDays: 1 },
+    { projectKey: 'PROJ', overloadIssueCount: 2 },
+    { spaceKey: 'ATTACKER' },
+  ];
+  for (const payload of payloads) {
+    const r = await call('saveSettings', payload, 'projadmin');
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Jira admin/);
+  }
+  for (const payload of [
+    { spaceKey: 'ATTACKER', projectKey: 'PROJ', confirm: true },
+    { projectKey: 'PROJ', confirm: true },
+    { confirm: true },
+  ]) {
+    const r = await call('writeDigest', payload, 'projadmin');
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Jira admin/);
+    const a = await action('actionWriteDigest', payload, 'projadmin');
+    assert.equal(a.written, false);
+    assert.match(a.error, /Jira admin/);
+  }
+  assert.equal(JSON.stringify([...kv]), before);
+  assert.ok(state.permissionCalls.length > 0);
+  assert.ok(state.permissionCalls.every((c) => c.user === 'projadmin' && c.url === '/rest/api/3/mypermissions?permissions=ADMINISTER'));
+});
+
+test('point 1: a global Jira admin can change app-wide settings and request a digest', async () => {
+  const a = await call('saveSettings', { spaceKey: 'DOCS', projectKey: 'PROJ', stalledInProgressDays: 2, overloadIssueCount: 6 }, 'admin');
   assert.equal(a.ok, true, a.error);
   assert.equal(kv.get('config').spaceKey, 'DOCS');
-  const b = await call('saveSettings', { spaceKey: 'WIKI', projectKey: 'PROJ' }, 'projadmin');
-  assert.equal(b.ok, true, b.error);
+  assert.equal(kv.get('config').thresholds.stalledInProgressDays, 2);
+  assert.equal(kv.get('config').thresholds.overloadIssueCount, 6);
+  const d = await call('writeDigest', { spaceKey: 'DIGEST', projectKey: 'PROJ' }, 'admin');
+  assert.equal(d.ok, true, d.error);
+  assert.equal(kv.get('config').spaceKey, 'DIGEST');
+  const b = await action('actionWriteDigest', { confirm: true, spaceKey: 'WIKI', projectKey: 'PROJ' }, 'admin');
+  assert.doesNotMatch(String(b.error || ''), /Jira admin/);
   assert.equal(kv.get('config').spaceKey, 'WIKI');
+});
+
+test('point 1: app-wide settings fail closed when the permission response is unexpected or throws', async () => {
+  for (const mode of ['malformed', 'throw', 'string']) {
+    state.permissionMode = mode;
+    const r = await call('saveSettings', { spaceKey: 'EVIL', projectKey: 'PROJ' }, 'admin');
+    assert.equal(r.ok, false);
+    const d = await call('writeDigest', { spaceKey: 'EVIL', projectKey: 'PROJ' }, 'admin');
+    assert.equal(d.ok, false);
+    const a = await action('actionWriteDigest', { confirm: true, spaceKey: 'EVIL', projectKey: 'PROJ' }, 'admin');
+    assert.equal(a.written, false);
+    assert.equal(kv.get('config').spaceKey, 'TEAM');
+  }
+});
+
+test('point 1: a project admin can setWatch only their own project', async () => {
+  const off = await call('setWatch', { projectKey: 'PROJ', watch: false }, 'projadmin');
+  assert.equal(off.ok, true, off.error);
+  assert.deepEqual(kv.get('config').projects, ['SECRET']);
+  const on = await call('setWatch', { projectKey: 'PROJ', watch: true }, 'projadmin');
+  assert.equal(on.ok, true, on.error);
+  assert.deepEqual([...kv.get('config').projects].sort(), ['PROJ', 'SECRET']);
+  for (const payload of [
+    { projectKey: 'SECRET', watch: false },
+    { projectKey: 'OTHER', watch: true },
+  ]) {
+    const denied = await call('setWatch', payload, 'projadmin');
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /admin/i);
+  }
+  assert.deepEqual([...kv.get('config').projects].sort(), ['PROJ', 'SECRET']);
+  assert.equal(kv.get('config').spaceKey, 'TEAM');
 });
 
 test('point 1: settings writes fail closed when the permission check errors', async () => {
