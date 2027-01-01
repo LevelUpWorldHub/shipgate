@@ -35,7 +35,7 @@ if (Number(process.versions.node.split('.')[0]) >= 24) {
   mock.module('@forge/api', { exports: { default: apiMock } });
   mock.module('@forge/teamwork-graph', { exports: graphMock });
 } else {
-  mock.module('@forge/api', { defaultExport: apiMock, namedExports: { route: () => '' } });
+  mock.module('@forge/api', { defaultExport: apiMock, namedExports: { route: apiMock.route } });
   mock.module('@forge/teamwork-graph', { defaultExport: graphMock, namedExports: graphMock });
 }
 const { createGraphClient } = await import('../../src/sentinel/runtime/graph.js');
