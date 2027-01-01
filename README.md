@@ -148,3 +148,9 @@ skills/shipgate/SKILL.md     skill for third-party coding agents
 ```
 
 License: Apache-2.0. Copyright 2026 LevelUpWorld.
+
+## Trusted cloud identification
+
+ShipGate takes `cloudId` from the trusted Forge invocation context: `context.cloudId`, `context.extension.cloudId`, `context.installContext`, or `context.installation.contexts`. Rovo actions receive `installContext` in the Forge function's second argument.
+
+A `cloudId` supplied in the request payload or in `payload.context` must equal that trusted value; otherwise the request is rejected with `BAD_CLOUD_ID`. If the trusted context identifies a site only through `siteUrl`, an operator can optionally set the Forge environment variable `SHIPGATE_SITE_CLOUD_IDS` to a JSON mapping such as `{"https://site.atlassian.net":"cloud-id"}`.
