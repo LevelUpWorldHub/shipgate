@@ -1,4 +1,5 @@
 import { baselinesFromSnapshot, normalizeProject } from './normalize.js';
+import { fixSummary } from './fallback.js';
 import { applyGraphSignals, detectRisks } from './risks.js';
 import { explainRisks } from './grok.js';
 import { approveProposal, dismissProposal, syncProposals } from './proposals.js';
@@ -47,11 +48,13 @@ export async function runScan({ projectKey, deps, now = new Date().toISOString()
         graph = { ok: false, error: error.message, assignees: {}, delivery: [] };
       }
     }
+    const issueKeys = snapshot.issues.map((issue) => issue.key);
     const explained = await explainRisks({
       risks,
       context: {
         projectKey: key,
         sprint: snapshot.sprint,
+        allowedIssueKeys: issueKeys,
         allowedAccountIds: allowedAccountIds(snapshot, risks),
       },
       env: deps.env || {},
@@ -60,10 +63,28 @@ export async function runScan({ projectKey, deps, now = new Date().toISOString()
       timeoutMs: deps.grokTimeoutMs,
       retries: deps.grokRetries,
     });
+    // Linked blockers may be outside this sprint or project. Never propose commenting on them.
+    const allowedIssues = new Set(issueKeys);
+    const explanations = explained.explanations.map((item) => {
+      const fix = item.fix;
+      if (!fix || fix.kind !== 'unblock') return item;
+      const before = Array.isArray(fix.blockerKeys) ? fix.blockerKeys : [];
+      const after = before.filter((blocker) => allowedIssues.has(blocker));
+      if (Array.isArray(fix.blockerKeys) && before.length === after.length) return item;
+      const filtered = { ...fix, blockerKeys: after };
+      const risk = risks.find((entry) => entry.id === item.riskId);
+      return { ...item, fix: filtered, fixSummary: fixSummary(filtered, risk) };
+    });
+    explained.explanations = explanations;
+    const scanRisks = risks.map((risk) => {
+      if (risk.suggestedFix?.kind !== 'unblock') return risk;
+      const before = Array.isArray(risk.suggestedFix.blockerKeys) ? risk.suggestedFix.blockerKeys : [];
+      return { ...risk, suggestedFix: { ...risk.suggestedFix, blockerKeys: before.filter((blocker) => allowedIssues.has(blocker)) } };
+    });
     const proposals = syncProposals(
       await deps.store.listProposals(key),
-      risks,
-      explained.explanations,
+      scanRisks,
+      explanations,
       now,
     );
     const byRisk = new Map(explained.explanations.map((item) => [item.riskId, item]));
@@ -168,7 +189,14 @@ async function decideLocked({ key, proposalId, decision, actor, deps, now }) {
       return { ok: true, proposal: updated };
     }
     const approved = approveProposal(current, actor, now);
-    const operations = buildOperations(approved);
+    let allowedIssueKeys = [];
+    if (approved.fix?.kind === 'unblock' && approved.fix.blockerKeys != null
+      && (!Array.isArray(approved.fix.blockerKeys) || approved.fix.blockerKeys.length)) {
+      // Read the current sprint as the approving principal. This also covers proposals stored before this check existed.
+      const live = normalizeProject({ ...(await deps.jira.loadProject(key)), projectKey: key });
+      allowedIssueKeys = live.issues.map((issue) => issue.key);
+    }
+    const operations = buildOperations(approved, { allowedIssueKeys });
     const results = [];
     try {
       for (let index = 0; index < operations.length; index += 1) {

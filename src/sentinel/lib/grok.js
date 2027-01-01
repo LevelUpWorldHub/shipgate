@@ -1,6 +1,7 @@
 import { fallbackExplanation } from './fallback.js';
 import { redactSecrets, truncate } from './text.js';
 import { withRetry } from './selfheal.js';
+import { normalizeIssueKey } from './ids.js';
 
 export const DEFAULT_MODEL = 'grok-4.7';
 export const XAI_CHAT_COMPLETIONS_URL = 'https://api.x.ai/v1/chat/completions';
@@ -37,11 +38,12 @@ export function parseModelJson(content) {
 export function mergeModelExplanations(risks, fallbacks, parsed, context = {}) {
   const byId = new Map((parsed?.risks || []).map((item) => [item.id, item]));
   const allowed = new Set(context.allowedAccountIds || []);
+  const allowedIssues = new Set(Array.isArray(context.allowedIssueKeys) ? context.allowedIssueKeys : []);
   return risks.map((risk, index) => {
     const base = fallbacks[index];
     const model = byId.get(risk.id);
     if (!model || typeof model.explanation !== 'string' || !model.explanation.trim()) return base;
-    const fix = sanitizeFix(model.fix, risk, allowed) || base.fix;
+    const fix = sanitizeFix(model.fix, risk, allowed, allowedIssues) || base.fix;
     return {
       riskId: risk.id,
       explanation: truncate(model.explanation, 600),
@@ -53,7 +55,7 @@ export function mergeModelExplanations(risks, fallbacks, parsed, context = {}) {
   });
 }
 
-function sanitizeFix(fix, risk, allowedAccountIds) {
+function sanitizeFix(fix, risk, allowedAccountIds, allowedIssues) {
   if (!fix || !ALLOWED_KINDS.has(fix.kind)) return null;
   const issueKey = fix.issueKey || risk.issueKey;
   if (risk.issueKey && issueKey && issueKey !== risk.issueKey) return null;
@@ -71,7 +73,9 @@ function sanitizeFix(fix, risk, allowedAccountIds) {
   if (Number.isFinite(Number(fix.splitPoints)) && Number(fix.splitPoints) > 0) next.splitPoints = Number(fix.splitPoints);
   if (fix.removeFromSprint === true) next.removeFromSprint = true;
   if (Array.isArray(fix.blockerKeys)) {
-    next.blockerKeys = fix.blockerKeys.filter((key) => typeof key === 'string').slice(0, 8);
+    next.blockerKeys = [...new Set(fix.blockerKeys.filter(
+      (key) => typeof key === 'string' && normalizeIssueKey(key) === key && allowedIssues.has(key),
+    ))].slice(0, 8);
   }
   if (fix.kind === 'split') next.projectKey = risk.projectKey;
   if (fix.kind === 'split' && !next.summary) next.summary = risk.suggestedFix?.summary;
@@ -161,7 +165,7 @@ export async function explainRisks({ risks, context = {}, env = {}, fetchImpl, s
       source: 'grok',
       model,
       error: null,
-      explanations: mergeModelExplanations(risks, explanations, parsed, { allowedAccountIds }),
+      explanations: mergeModelExplanations(risks, explanations, parsed, { allowedAccountIds, allowedIssueKeys: context.allowedIssueKeys || [] }),
     };
   } catch (error) {
     return {

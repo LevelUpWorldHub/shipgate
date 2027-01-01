@@ -1,6 +1,7 @@
 import { truncate } from './text.js';
+import { normalizeIssueKey } from './ids.js';
 
-export function buildOperations(proposal) {
+export function buildOperations(proposal, { allowedIssueKeys = [] } = {}) {
   if (!proposal || proposal.status !== 'approved') {
     throw new Error(`Proposal ${proposal?.id || ''} must be approved before it can change Jira`);
   }
@@ -42,7 +43,13 @@ export function buildOperations(proposal) {
   }
   if (fix.kind === 'unblock') {
     const operations = [comment(`Sprint Sentinel unblock plan, approved by a person: ${rationale}`)];
-    for (const blockerKey of fix.blockerKeys || []) {
+    const blockerKeys = fix.blockerKeys ?? [];
+    if (!Array.isArray(blockerKeys)) throw new Error('Blocker keys must be a list of Jira issue keys.');
+    const allowed = new Set(Array.isArray(allowedIssueKeys) ? allowedIssueKeys : []);
+    for (const blockerKey of blockerKeys) {
+      if (typeof blockerKey !== 'string' || normalizeIssueKey(blockerKey) !== blockerKey || !allowed.has(blockerKey)) {
+        throw new Error('This proposal names a blocker outside the current sprint. Run a new check before approving it.');
+      }
       operations.push({
         op: 'comment',
         issueKey: blockerKey,
