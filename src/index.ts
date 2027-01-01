@@ -2,11 +2,13 @@ import Resolver from '@forge/resolver';
 import { parseInput } from './app/input';
 import { getAssessment, getBoard, resolveClient, runNamedAction } from './app/service';
 import { ShipGateError } from './domain/types';
+import { isLicensed, readLicense, unlicensedError } from './license.js';
 
 const resolver = new Resolver();
 
 resolver.define('getReleaseAssessment', async (req) => {
   try {
+    if (!isLicensed(req.context)) return { ok: false, license: readLicense(req.context), error: unlicensedError() };
     const input = parseInput({ ...(req.payload ?? {}), fixture: req.payload?.fixture }, req.context);
     const issueKey =
       input.issueKey ??
@@ -29,6 +31,7 @@ resolver.define('getReleaseAssessment', async (req) => {
 
 resolver.define('getProjectBoard', async (req) => {
   try {
+    if (!isLicensed(req.context)) return { ok: false, license: readLicense(req.context), error: unlicensedError() };
     const input = parseInput(req.payload ?? {}, req.context);
     const projectKey =
       input.projectKey ??
@@ -50,6 +53,9 @@ resolver.define('getProjectBoard', async (req) => {
 
 resolver.define('runShipgateAction', async (req) => {
   try {
+    if (!isLicensed(req.context)) {
+      return { ok: false, action: typeof req.payload?.action === 'string' ? req.payload.action : 'evaluate-release-readiness', issueKey: null, dataSource: null, summary: unlicensedError().message, license: readLicense(req.context), error: unlicensedError() };
+    }
     const action = typeof req.payload?.action === 'string' ? req.payload.action : 'evaluate-release-readiness';
     const input = parseInput(req.payload ?? {}, req.context);
     if (!input.issueKey) {
@@ -68,6 +74,9 @@ resolver.define('runShipgateAction', async (req) => {
     return { ok: false, error: publicError(error) };
   }
 });
+
+// Always available, even when unlicensed, so the UI can show the license state.
+resolver.define('getLicenseStatus', async (req) => ({ ok: true, license: readLicense(req.context) }));
 
 export const handler = resolver.getDefinitions();
 

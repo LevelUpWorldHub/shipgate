@@ -11,5 +11,6 @@
     "types": ["node"],
     "lib": ["ES2023"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts", "vitest.fuzzgate.config.ts"],
+  "exclude": ["test/fuzzgate"]
 }

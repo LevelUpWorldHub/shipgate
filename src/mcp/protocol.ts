@@ -1,4 +1,5 @@
 import { checkRunbookDrift, draftRollbackChecklist, evaluateReleaseReadiness, traceBlastRadius } from '../actions';
+import { localOfflineLicenseContext } from '../license.js';
 
 export interface JsonRpc {
   jsonrpc?: string;
@@ -103,7 +104,8 @@ export async function handleMessage(message: JsonRpc): Promise<JsonRpc | null> {
     const handler = HANDLERS[name as keyof typeof HANDLERS];
     if (!handler) return rpcError(message.id ?? null, -32602, `Unknown tool ${name}.`);
     const payload = { ...args, fixture: args.fixture !== false };
-    const result = await handler(payload);
+    const localContext = localOfflineLicenseContext();
+    const result = localContext ? await handler(payload, localContext) : await handler(payload);
     return rpcResult(message.id ?? null, {
       content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       isError: result.ok === false,

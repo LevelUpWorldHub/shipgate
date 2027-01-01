@@ -56,6 +56,12 @@ Exit 0 is GO, 2 is CONDITIONAL, 3 is NO-GO, 1 is an error. The CLI scores the de
 
 Blast radius walks “who depends on me,” not the service’s own dependencies, so a token rotation does not inherit the ledger’s blast. Cycles stop. A blast is wide when two or more direct consumers are tier 1 or tier 2, or when there are three or more direct consumers.
 
+## Sprint Sentinel access
+
+Only a global Jira administrator can change app-wide Sprint Sentinel settings (digest space and thresholds) or publish a digest. A project administrator can start or stop watching their own project.
+
+The Confluence copy of a digest follows the permissions of the configured Confluence space. The Teamwork Graph copy is visible only to the Jira administrator who last saved the settings or published a digest; scheduled digests and connector reconnections use that same administrator. If no such administrator has been recorded, Teamwork Graph ingestion is skipped until one saves the settings. Changing administrators updates subsequent ingestions, but earlier documents already sent to Teamwork Graph keep their previous permissions unless the same daily document is overwritten. Before deploying, review any digest destination saved by a project administrator under the previous rules.
+
 ## Develop
 
 ```bash
@@ -142,3 +148,9 @@ skills/shipgate/SKILL.md     skill for third-party coding agents
 ```
 
 License: Apache-2.0. Copyright 2026 LevelUpWorld.
+
+## Trusted cloud identification
+
+ShipGate takes `cloudId` from the trusted Forge invocation context: `context.cloudId`, `context.extension.cloudId`, `context.installContext`, or `context.installation.contexts`. Rovo actions receive `installContext` in the Forge function's second argument.
+
+A `cloudId` supplied in the request payload or in `payload.context` must equal that trusted value; otherwise the request is rejected with `BAD_CLOUD_ID`. If the trusted context identifies a site only through `siteUrl`, an operator can optionally set the Forge environment variable `SHIPGATE_SITE_CLOUD_IDS` to a JSON mapping such as `{"https://site.atlassian.net":"cloud-id"}`.

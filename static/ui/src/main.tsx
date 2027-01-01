@@ -15,7 +15,8 @@ import '@fontsource/fraunces/600.css';
 type Tab = 'board' | 'agent' | 'mcp';
 
 function ForgeApp() {
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'error' | 'unlicensed'>('loading');
+  const [licenseNote, setLicenseNote] = useState<string | null>(null);
   const [message, setMessage] = useState('Reading Jira context…');
   const [mode, setMode] = useState<'issue' | 'project'>('project');
   const [demo, setDemo] = useState(false);
@@ -33,6 +34,13 @@ function ForgeApp() {
     setPhase('loading');
     setMessage(useDemo ? 'Loading the PAY demo train…' : 'Reading this Jira site…');
     try {
+      // The server decides the license from context.license; the UI only displays it.
+      const status = await callForge<{ ok: boolean; license?: { licensed: boolean; state: string } }>('getLicenseStatus', {});
+      if (status.license && !status.license.licensed) {
+        setPhase('unlicensed');
+        return;
+      }
+      setLicenseNote(status.license?.state === 'trial' ? 'Trial license active.' : null);
       const context = await readContext();
       const issueKey = context.extension?.issue?.key;
       const projectKey = context.extension?.project?.key;
@@ -107,6 +115,19 @@ function ForgeApp() {
     );
   }
 
+  if (phase === 'unlicensed') {
+    return (
+      <main className="frame">
+        <div className="error-box" role="alert" data-testid="unlicensed">
+          <h1>ShipGate is not licensed on this site</h1>
+          <p>The subscription for ShipGate + Sprint Sentinel is inactive or has ended, so release verdicts, blast radius, and the agent actions are paused.</p>
+          <p>A site admin can start or renew the subscription in Atlassian Administration, under Manage apps.</p>
+          <button type="button" className="btn" onClick={() => void load(false)}>Check again</button>
+        </div>
+      </main>
+    );
+  }
+
   const issues = board?.issues ?? (panel ? [{
     issueKey: panel.issueKey,
     summary: panel.summary,
@@ -121,6 +142,7 @@ function ForgeApp() {
 
   return (
     <main>
+      {licenseNote ? <p className="eyebrow" data-testid="license-trial">{licenseNote}</p> : null}
       {mode === 'issue' && panel ? <IssuePanel assessment={panel} depth={depth} onDepth={setDepth} /> : null}
       {mode === 'project' && board ? (
         <>
