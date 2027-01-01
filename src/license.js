@@ -10,9 +10,9 @@
 //
 // Development installs of an unlisted app get no license from the platform.
 // They can be unlocked only by the explicit environment variable
-// LICENSE_DEV_OVERRIDE=1, set only in the development environment:
+// LICENSE_DEV_OVERRIDE=1, and only when the Forge runtime reports DEVELOPMENT or STAGING:
 //   forge variables set -e development LICENSE_DEV_OVERRIDE 1
-// It is never on by default and must never be set in staging or production.
+// It is never on by default and is ignored in production and unknown environments.
 
 export const UNLICENSED_CODE = 'UNLICENSED';
 export const UNLICENSED_MESSAGE =
@@ -27,11 +27,42 @@ export const LICENSE_DEV_OVERRIDE_ENV = 'LICENSE_DEV_OVERRIDE';
  */
 export const TRIAL_UNLOCKS_PAID = true;
 
-function devOverrideEnabled() {
+function overrideFlagSet() {
   try {
     return typeof process !== 'undefined' && process?.env?.[LICENSE_DEV_OVERRIDE_ENV] === '1';
   } catch {
     return false;
+  }
+}
+
+const NON_PRODUCTION_ENVIRONMENTS = new Set(['DEVELOPMENT', 'STAGING']);
+const offlineLocalContext = Object.freeze({});
+
+function devOverrideEnabled(ctx) {
+  try {
+    if (!overrideFlagSet()) return false;
+    // The same platform runtime is read by getAppContext() from @forge/api.
+    // Client payloads and environment variables cannot select the Forge environment.
+    const runtime = globalThis.__forge_runtime__;
+    const environment = runtime?.appContext?.environmentType;
+    if (!NON_PRODUCTION_ENVIRONMENTS.has(environment)) return false;
+    for (const candidate of [ctx?.environmentType, ctx?.context?.environmentType]) {
+      if (candidate !== undefined && candidate !== environment) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Offline fixture-only stdio MCP support. Never grants access inside a Forge runtime. */
+export function localOfflineLicenseContext() {
+  try {
+    if (globalThis.__forge_runtime__ !== undefined || !overrideFlagSet()) return undefined;
+    if (process.env.NODE_ENV === 'production') return undefined;
+    return offlineLocalContext;
+  } catch {
+    return undefined;
   }
 }
 
@@ -63,10 +94,15 @@ export function licenseContext(event, context) {
  * @returns {{ licensed: boolean, state: 'active'|'trial'|'inactive'|'missing'|'development', type: string|null, isEvaluation: boolean, trialEndDate: string|null, subscriptionEndDate: string|null }}
  */
 export function readLicense(context) {
+  if (context === offlineLocalContext) {
+    return localOfflineLicenseContext() === offlineLocalContext
+      ? { licensed: true, state: 'development', type: null, isEvaluation: false, trialEndDate: null, subscriptionEndDate: null }
+      : { licensed: false, state: 'missing', type: null, isEvaluation: false, trialEndDate: null, subscriptionEndDate: null };
+  }
   const ctx = context && typeof context === 'object' ? context : {};
   const license = ctx.license ?? (ctx.context && typeof ctx.context === 'object' ? ctx.context.license : undefined);
   if (license === undefined || license === null || typeof license !== 'object' || Array.isArray(license)) {
-    if (devOverrideEnabled()) {
+    if (devOverrideEnabled(ctx)) {
       return { licensed: true, state: 'development', type: null, isEvaluation: false, trialEndDate: null, subscriptionEndDate: null };
     }
     return { licensed: false, state: 'missing', type: null, isEvaluation: false, trialEndDate: null, subscriptionEndDate: null };

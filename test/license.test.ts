@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'js-yaml';
 
 vi.mock('@forge/api', () => ({
@@ -34,7 +34,43 @@ const ACTIVE = { active: true, type: 'COMMERCIAL' };
 const TRIAL = { active: true, type: 'COMMERCIAL', isEvaluation: true, trialEndDate: '2027-01-31' };
 const INACTIVE = { active: false, type: 'COMMERCIAL' };
 
-afterEach(() => { delete process.env.LICENSE_DEV_OVERRIDE; });
+const runtimeGlobal = globalThis as typeof globalThis & { __forge_runtime__?: unknown };
+beforeEach(() => { runtimeGlobal.__forge_runtime__ = { appContext: { environmentType: 'DEVELOPMENT' } }; });
+afterEach(() => {
+  delete process.env.LICENSE_DEV_OVERRIDE;
+  delete runtimeGlobal.__forge_runtime__;
+});
+
+describe('license override environments', () => {
+  for (const environment of ['DEVELOPMENT', 'STAGING', 'PRODUCTION', 'UNKNOWN', '', 'development', undefined]) {
+    it('applies LICENSE_DEV_OVERRIDE only in Forge development or staging: ' + String(environment), async () => {
+      runtimeGlobal.__forge_runtime__ = { appContext: { environmentType: environment } };
+      process.env.LICENSE_DEV_OVERRIDE = '1';
+      const allowed = environment === 'DEVELOPMENT' || environment === 'STAGING';
+      expect(readLicense({}).licensed).toBe(allowed);
+      expect(readLicense(undefined).licensed).toBe(allowed);
+      expect(isLicensed({ accountId: 'user', license: INACTIVE })).toBe(false);
+      expect(isLicensed({ accountId: 'user', license: ACTIVE })).toBe(true);
+      const status = await handler({ call: { functionKey: 'getLicenseStatus' } }, { accountId: 'user' });
+      expect(status.license?.licensed).toBe(allowed);
+      const action = await actions.evaluateReleaseReadiness({ issueKey: 'PAY-214', fixture: true });
+      expect(action.ok).toBe(allowed);
+    });
+  }
+
+  it('ignores the override without a Forge runtime or with a conflicting environment', () => {
+    process.env.LICENSE_DEV_OVERRIDE = '1';
+    delete runtimeGlobal.__forge_runtime__;
+    expect(isLicensed({})).toBe(false);
+    expect(isLicensed({ environmentType: 'DEVELOPMENT' })).toBe(false);
+    runtimeGlobal.__forge_runtime__ = {};
+    expect(isLicensed({})).toBe(false);
+    runtimeGlobal.__forge_runtime__ = { appContext: { environmentType: 'PRODUCTION' } };
+    expect(isLicensed({ environmentType: 'DEVELOPMENT' })).toBe(false);
+    runtimeGlobal.__forge_runtime__ = { appContext: { environmentType: 'DEVELOPMENT' } };
+    expect(isLicensed({ environmentType: 'PRODUCTION' })).toBe(false);
+  });
+});
 
 describe('license state', () => {
   it('treats an active commercial license as licensed', () => {

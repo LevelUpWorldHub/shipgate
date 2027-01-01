@@ -27,7 +27,8 @@ forge variables set -e development LICENSE_DEV_OVERRIDE 1
 - Only the exact value `1` unlocks a missing license, and the state is reported as `development`.
 - It is never on by default.
 - It never turns an explicit inactive license into a licensed one.
-- Never set it in staging or production. The local stdio MCP server (`npm run mcp`) also runs outside Forge with no license, so it needs the same variable in the local shell.
+- The Forge runtime environment, read from the same platform value as `getAppContext().environmentType`, must be `DEVELOPMENT` or `STAGING`. In `PRODUCTION`, or when the runtime or environment is missing or unknown, the override is ignored.
+- The local stdio MCP server (`npm run mcp`) runs outside Forge and only serves offline fixtures. It needs the same variable in the local shell. That local exception does not apply inside a Forge runtime or when `NODE_ENV=production`.
 
 ## Background handlers
 `scheduledScan`, `scheduledDigest`, `onIssueEvent`, and `onConnectionChange` are called as `(event, context)`. Each checks the license from the context argument (or from the event when the context carries none) before any KVS read or write. The issue trigger and both schedules also set `filter.appIsLicensed: true`. The `graph:connector` manifest schema has no `filter` and rejects `unlicensedAccess`, so the connector relies on the code check in `onConnectionChange`.

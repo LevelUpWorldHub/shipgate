@@ -131,15 +131,23 @@ test('license: active and trial licenses serve the project view; a missing licen
   }
 });
 
-test('license: LICENSE_DEV_OVERRIDE=1 unlocks a missing license in development only', async () => {
+test('license: LICENSE_DEV_OVERRIDE=1 unlocks a missing license in development and staging only', async () => {
   process.env.LICENSE_DEV_OVERRIDE = '1';
+  const previous = globalThis.__forge_runtime__;
   try {
-    const r = await call('getProjectView', { projectKey: 'PROJ' }, 'member', undefined);
-    assert.equal(r.ok, true);
-    const inactive = await call('getProjectView', { projectKey: 'PROJ' }, 'member', INACTIVE);
-    assert.equal(inactive.ok, false);
+    for (const environment of ['DEVELOPMENT', 'STAGING', 'PRODUCTION', undefined]) {
+      globalThis.__forge_runtime__ = { appContext: { environmentType: environment } };
+      const r = await call('getProjectView', { projectKey: 'PROJ', environmentType: 'DEVELOPMENT' }, 'member', undefined);
+      assert.equal(r.ok, environment === 'DEVELOPMENT' || environment === 'STAGING', String(environment));
+      const inactive = await call('getProjectView', { projectKey: 'PROJ' }, 'member', INACTIVE);
+      assert.equal(inactive.ok, false);
+    }
+    delete globalThis.__forge_runtime__;
+    assert.equal((await call('getProjectView', { projectKey: 'PROJ' }, 'member', undefined)).ok, false);
   } finally {
     delete process.env.LICENSE_DEV_OVERRIDE;
+    if (previous === undefined) delete globalThis.__forge_runtime__;
+    else globalThis.__forge_runtime__ = previous;
   }
 });
 

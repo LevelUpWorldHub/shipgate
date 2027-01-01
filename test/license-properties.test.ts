@@ -110,13 +110,18 @@ function contextWith(value: unknown): Record<string, unknown> {
   return ctx;
 }
 
+const runtimeGlobal = globalThis as typeof globalThis & { __forge_runtime__?: unknown };
 beforeEach(() => {
   kv.clear();
   kv.set('config', { projects: ['PROJ'], spaceKey: 'TEAM', thresholds: {} });
   resetCalls();
   delete process.env.LICENSE_DEV_OVERRIDE;
+  runtimeGlobal.__forge_runtime__ = { appContext: { environmentType: 'DEVELOPMENT' } };
 });
-afterEach(() => { delete process.env.LICENSE_DEV_OVERRIDE; });
+afterEach(() => {
+  delete process.env.LICENSE_DEV_OVERRIDE;
+  delete runtimeGlobal.__forge_runtime__;
+});
 
 const SEED = 20261226;
 const RUNS = 200;
