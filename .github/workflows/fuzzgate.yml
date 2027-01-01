@@ -1,0 +1,84 @@
+name: fuzzgate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  fuzzgate:
+    name: fuzzgate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install fast-check
+        run: npm install --no-save --no-package-lock fast-check
+      - name: Run property tests
+        id: fuzz
+        continue-on-error: true
+        run: node scripts/fuzzgate.mjs
+      - name: Upload crash artifacts
+        if: always() && steps.fuzz.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzzgate-crashes
+          path: .fuzzgate/crashes/
+          if-no-files-found: warn
+      - name: Post or update PR summary
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          if [ -z "$PR_NUMBER" ]; then
+            PR_NUMBER="$(gh pr list --head "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" --json number --jq '.[0].number // empty')"
+          fi
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No pull request found for this run; skipping comment."
+            exit 0
+          fi
+          BODY_FILE=".fuzzgate/comment.md"
+          if [ ! -f "$BODY_FILE" ]; then
+            printf '%s\n' '<!-- fuzzgate-summary -->' '## FuzzGate' '' 'The FuzzGate runner did not produce a summary.' > "$BODY_FILE"
+          fi
+          COMMENT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq '.[] | select(.body | contains("<!-- fuzzgate-summary -->")) | .id' | tail -n 1)"
+          if [ -n "$COMMENT_ID" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -f body="$(cat "$BODY_FILE")"
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$(cat "$BODY_FILE")"
+          fi
+      - name: Apply fuzzgate:pass label
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          if [ -z "$PR_NUMBER" ]; then
+            PR_NUMBER="$(gh pr list --head "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" --json number --jq '.[0].number // empty')"
+          fi
+          gh label create "fuzzgate:pass" --force --color 0E8A16 --description "FuzzGate property tests passed"
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No pull request found for this run; skipping label change."
+            exit 0
+          fi
+          if [ "${{ steps.fuzz.outcome }}" = "success" ]; then
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" -f "labels[]=fuzzgate:pass"
+          else
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels/fuzzgate:pass" || true
+          fi
+      - name: Fail if properties failed
+        if: steps.fuzz.outcome != 'success'
+        run: exit 1
