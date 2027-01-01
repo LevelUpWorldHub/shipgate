@@ -90,6 +90,9 @@ export function createKvsStore() {
       await kvs.set(`audit:${projectKey}`, next);
       return next[0];
     },
+    async saveAudit(projectKey, entries) {
+      await kvs.set(`audit:${projectKey}`, entries.slice(0, 80));
+    },
     async getSnapshot(projectKey) {
       return read(`snapshot:${projectKey}`, null);
     },

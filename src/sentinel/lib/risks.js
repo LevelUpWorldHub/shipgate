@@ -1,3 +1,4 @@
+import { projectKeyFromIssueKey } from './ids.js';
 import { sanitizeThresholds } from './thresholds.js';
 import { daysBetween, sprintElapsed } from './time.js';
 import { truncate } from './text.js';
@@ -196,11 +197,16 @@ export function detectRisks(snapshot, options = {}) {
         issueKey: issue.key,
         title: `${issue.key} is blocked by ${blockers.map((blocker) => blocker.key).join(', ')}`,
         evidence: {
-          blockers: blockers.map((blocker) => ({
-            key: blocker.key,
-            status: blocker.statusName,
-            summary: truncate(blocker.summary, 80),
-          })),
+          blockers: blockers.map((blocker) => {
+            const cross = blocker.crossProject === true
+              || Boolean(projectKey && projectKeyFromIssueKey(blocker.key) !== projectKey);
+            return {
+              key: blocker.key,
+              status: blocker.statusName,
+              summary: truncate(blocker.summary, 80),
+              ...(cross ? { crossProject: true } : {}),
+            };
+          }),
         },
         suggestedFix: {
           kind: 'unblock',

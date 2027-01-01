@@ -48,6 +48,9 @@ export function createMemoryStore(initial = {}) {
       return clone(proposal);
     },
     async listAudit(projectKey) { return clone(state.audits[projectKey] || []); },
+    async saveAudit(projectKey, entries) {
+      state.audits[projectKey] = clone(entries.slice(0, 80));
+    },
     async appendAudit(projectKey, entry) {
       const list = state.audits[projectKey] || [];
       const base = `${entry.at}:${entry.action}:${entry.outcome}`;

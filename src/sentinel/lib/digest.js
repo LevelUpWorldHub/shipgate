@@ -1,4 +1,5 @@
 import { dateStamp } from './time.js';
+import { collectLinkedIssues, transformLinked } from './linked.js';
 import { escapeHtml, truncate } from './text.js';
 
 const TYPE_LABEL = {
@@ -13,8 +14,16 @@ export function digestTitle(now) {
   return `Sprint Sentinel digest — ${dateStamp(now)}`;
 }
 
-export function renderDigest({ projects = [], now, status }) {
+export function renderDigest({ projects: inputProjects = [], now, status: inputStatus }) {
   const title = digestTitle(now);
+  // A Confluence digest is shared by everyone who can read the page. The publisher's
+  // permissions do not describe those readers, so hide all cross-project links.
+  const projects = inputProjects.map((project) => transformLinked(project, project.projectKey, { mode: 'shared' }));
+  let status = inputStatus;
+  for (const project of inputProjects) {
+    const links = collectLinkedIssues(project, project.projectKey);
+    if (links.size) status = transformLinked(status, project.projectKey, { mode: 'shared', links });
+  }
   const sections = projects.map((project) => {
     const risks = project.risks || [];
     const rows = risks.length

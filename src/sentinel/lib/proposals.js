@@ -21,6 +21,9 @@ export function syncProposals(existing, risks, explanations, now) {
       title: risk.title,
       status: 'pending',
       fix: explanation?.fix || risk.suggestedFix,
+      ...(risk.evidence?.blockers?.some((blocker) => blocker?.crossProject)
+        ? { linkedBlockers: risk.evidence.blockers }
+        : {}),
       explanation: explanation?.explanation || previous?.explanation || risk.title,
       fixSummary: explanation?.fixSummary || previous?.fixSummary || '',
       source: explanation?.source || 'fallback',

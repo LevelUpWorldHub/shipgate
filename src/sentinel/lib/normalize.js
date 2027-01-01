@@ -4,23 +4,29 @@ function categoryOf(status) {
   return status?.statusCategory?.key || status?.statusCategory?.name?.toLowerCase() || null;
 }
 
-function linkIssue(issue) {
+function linkIssue(issue, projectKey) {
   if (!issue?.key) return null;
+  const owner = issue.fields?.project?.key;
+  const cross = Boolean(projectKey && (
+    projectKeyFromIssueKey(issue.key) !== projectKey
+    || (owner !== undefined && owner !== projectKey)
+  ));
   return {
     key: issue.key,
     summary: issue.fields?.summary || '',
     statusName: issue.fields?.status?.name || '',
     statusCategory: categoryOf(issue.fields?.status),
+    ...(cross ? { crossProject: true } : {}),
   };
 }
 
-export function blockersFromLinks(links) {
+export function blockersFromLinks(links, projectKey = null) {
   const blockers = [];
   if (!Array.isArray(links)) return blockers;
   for (const link of links) {
     const inward = `${link?.type?.inward || ''} ${link?.type?.name || ''}`;
     if (link?.inwardIssue && /block/i.test(inward)) {
-      const blocker = linkIssue(link.inwardIssue);
+      const blocker = linkIssue(link.inwardIssue, projectKey);
       if (blocker) blockers.push(blocker);
     }
   }
@@ -47,7 +53,7 @@ export function readStoryPoints(fields, fieldId) {
   return null;
 }
 
-export function normalizeIssue(issue, { storyPointFieldId, inSprint = true } = {}) {
+export function normalizeIssue(issue, { storyPointFieldId, inSprint = true, projectKey = null } = {}) {
   const fields = issue?.fields || {};
   const assignee = fields.assignee;
   return {
@@ -64,7 +70,7 @@ export function normalizeIssue(issue, { storyPointFieldId, inSprint = true } = {
     issueType: fields.issuetype?.name || '',
     priority: fields.priority?.name || '',
     labels: fields.labels || [],
-    blockedBy: blockersFromLinks(fields.issuelinks),
+    blockedBy: blockersFromLinks(fields.issuelinks, projectKey),
     inSprint,
   };
 }
@@ -94,7 +100,7 @@ export function normalizeProject(raw) {
   const storyPointFieldId = raw?.storyPointFieldId || null;
   const issues = (raw?.issues || [])
     .filter((issue) => belongsToProject(issue, raw?.projectKey))
-    .map((issue) => normalizeIssue(issue, { storyPointFieldId }));
+    .map((issue) => normalizeIssue(issue, { storyPointFieldId, projectKey: normalizeProjectKey(raw?.projectKey) }));
   return {
     projectKey: raw?.projectKey,
     sprint: normalizeSprint(raw?.sprint),

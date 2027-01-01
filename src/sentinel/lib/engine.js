@@ -1,12 +1,13 @@
 import { baselinesFromSnapshot, normalizeProject } from './normalize.js';
-import { fixSummary } from './fallback.js';
+import { collectLinkedIssues, RESTRICTED_LINKED_ISSUE, transformLinked } from './linked.js';
+import { fallbackExplanation, fixSummary } from './fallback.js';
 import { applyGraphSignals, detectRisks } from './risks.js';
 import { explainRisks } from './grok.js';
 import { approveProposal, dismissProposal, syncProposals } from './proposals.js';
 import { buildOperations } from './plans.js';
 import { renderDigest } from './digest.js';
 import { sanitizeThresholds } from './thresholds.js';
-import { normalizeProjectKey, normalizeSpaceKey, requireProjectKey } from './ids.js';
+import { normalizeProjectKey, normalizeSpaceKey, projectKeyFromIssueKey, requireProjectKey } from './ids.js';
 import { shouldRescan } from './time.js';
 
 function allowedAccountIds(snapshot, risks) {
@@ -49,8 +50,12 @@ export async function runScan({ projectKey, deps, now = new Date().toISOString()
       }
     }
     const issueKeys = snapshot.issues.map((issue) => issue.key);
+    // The model never receives cross-project linked-issue details. Those details are
+    // resolved separately for each reader when the stored scan is viewed.
+    const storageRisks = transformLinked(risks, key, { mode: 'storage' });
+    const modelRisks = transformLinked(risks, key, { mode: 'shared' });
     const explained = await explainRisks({
-      risks,
+      risks: modelRisks,
       context: {
         projectKey: key,
         sprint: snapshot.sprint,
@@ -75,24 +80,55 @@ export async function runScan({ projectKey, deps, now = new Date().toISOString()
       const risk = risks.find((entry) => entry.id === item.riskId);
       return { ...item, fix: filtered, fixSummary: fixSummary(filtered, risk) };
     });
-    explained.explanations = explanations;
-    const scanRisks = risks.map((risk) => {
+    explained.explanations = explanations.map((item) => {
+      const risk = storageRisks.find((entry) => entry.id === item.riskId);
+      const graphTitles = risks.find((entry) => entry.id === item.riskId)?.evidence?.titles;
+      if (!risk || !(risk.evidence?.blockers?.some((blocker) => blocker?.crossProject) || graphTitles?.length)) return item;
+      const base = fallbackExplanation(risk);
+      if (!risk.evidence?.blockers?.some((blocker) => blocker?.crossProject)) {
+        return { ...item, explanation: base.explanation, fix: base.fix, fixSummary: base.fixSummary };
+      }
+      const fix = item.fix ? { ...item.fix } : { ...base.fix };
+      if (fix.kind === 'unblock') fix.rationale = risk.suggestedFix?.rationale || base.fix.rationale;
+      else {
+        fix.rationale = 'Review ' + risk.issueKey + ' with the team.';
+        delete fix.text;
+      }
+      return { ...item, explanation: base.explanation, fix, fixSummary: fixSummary(fix, risk) };
+    });
+    const storedExplanations = explained.explanations;
+    const scanRisks = storageRisks.map((risk) => {
       if (risk.suggestedFix?.kind !== 'unblock') return risk;
       const before = Array.isArray(risk.suggestedFix.blockerKeys) ? risk.suggestedFix.blockerKeys : [];
       return { ...risk, suggestedFix: { ...risk.suggestedFix, blockerKeys: before.filter((blocker) => allowedIssues.has(blocker)) } };
     });
-    const proposals = syncProposals(
+    const proposals = transformLinked(syncProposals(
       await deps.store.listProposals(key),
       scanRisks,
-      explanations,
+      storedExplanations,
       now,
-    );
+    ), key, { mode: 'storage' });
     const byRisk = new Map(explained.explanations.map((item) => [item.riskId, item]));
-    const storedRisks = risks.map((risk) => ({
+    const storedRisks = transformLinked(storageRisks.map((risk) => ({
       ...risk,
       explanation: byRisk.get(risk.id)?.explanation || '',
       fixSummary: byRisk.get(risk.id)?.fixSummary || '',
-    }));
+    })), key, { mode: 'storage' });
+    // Remove legacy confidential details from audit history before replacing the snapshot
+    // that identifies those details.
+    const previousProposals = await deps.store.listProposals(key);
+    const migrationLinks = collectLinkedIssues({ previous, previousProposals, risks }, key);
+    if (migrationLinks.size && typeof deps.store.listAudit === 'function' && typeof deps.store.saveAudit === 'function') {
+      const oldAudit = await deps.store.listAudit(key);
+      const cleanAudit = transformLinked(oldAudit, key, { mode: 'shared', links: migrationLinks });
+      if (JSON.stringify(oldAudit) !== JSON.stringify(cleanAudit)) await deps.store.saveAudit(key, cleanAudit);
+    }
+    if (migrationLinks.size) {
+      const oldStatus = await deps.store.getStatus();
+      const cleanStatus = transformLinked(oldStatus || {}, key, { mode: 'shared', links: migrationLinks });
+      if (JSON.stringify(oldStatus || {}) !== JSON.stringify(cleanStatus)) await deps.store.mergeStatus(cleanStatus);
+    }
+
     await deps.store.saveProposals(key, proposals);
     await deps.store.saveBaselines(key, baselinesFromSnapshot(snapshot));
     const record = {
@@ -154,6 +190,19 @@ function operationSignature(operation) {
   return JSON.stringify(operation);
 }
 
+function sameOperationTarget(signature, operation) {
+  try {
+    const previous = JSON.parse(signature);
+    if (!previous || previous.op !== operation.op) return false;
+    for (const field of ['issueKey', 'projectKey', 'parentKey', 'accountId', 'value', 'storyPoints']) {
+      if (previous[field] !== operation[field]) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function decideAndApply({ projectKey, proposalId, decision, actor = 'user', deps, now = new Date().toISOString() }) {
   const key = requireProjectKey(projectKey);
   if (decision !== 'approve' && decision !== 'dismiss') return { ok: false, error: 'Choose approve or dismiss.' };
@@ -198,21 +247,61 @@ async function decideLocked({ key, proposalId, decision, actor, deps, now }) {
     const removedFromSprint = approved.fix?.kind === 'rescope'
       && completed.some((entry) => entry?.signature === operationSignature({ op: 'backlog', issueKey: target }))
       ? target : null;
-    const operations = buildOperations(approved, { allowedIssueKeys, projectKey: key, removedFromSprint });
+    // Validate the stored proposal before changing any of its descriptive text.
+    const originalOperations = buildOperations(approved, { allowedIssueKeys, projectKey: key, removedFromSprint });
+    const currentSnapshot = await deps.store.getSnapshot(key);
+    const knownLinks = collectLinkedIssues({ proposal: approved, risks: currentSnapshot?.risks || [] }, key);
+    const relevantLinks = new Map([...knownLinks].filter(([id, link]) => {
+      const own = collectLinkedIssues(approved, key);
+      if (own.has(id)) return true;
+      const text = JSON.stringify(approved).toLowerCase();
+      return text.includes(id.toLowerCase()) || [...link.summaries].some((summary) => text.includes(summary.toLowerCase()))
+        || (currentSnapshot?.risks || []).some((risk) => risk.id === approved.riskId && collectLinkedIssues(risk, key).has(id));
+    }));
+    const hasGraphTitles = typeof approved.riskId === 'string' && approved.riskId.startsWith('overloaded:graph:');
+    // Jira comments are visible to every reader of the target issue.
+    const operations = originalOperations.map((operation, index) => {
+      if (!relevantLinks.size && !hasGraphTitles) return operation;
+      const safe = { ...operation };
+      const target = approved.issueKey && approved.issueKey === operation.issueKey ? operation.issueKey : (approved.fix?.issueKey || approved.issueKey);
+      if (operation.op === 'comment') {
+        safe.text = relevantLinks.size
+          ? 'Sprint Sentinel applied an approved fix on ' + target + '. The fix involved a ' + RESTRICTED_LINKED_ISSUE + '.'
+          : 'Sprint Sentinel applied an approved fix on ' + target + '.';
+        if (index > 0 && operation.op === 'comment') {
+          safe.text = 'Sprint Sentinel applied an approved fix. Review this issue with the team.';
+        }
+      }
+      if (operation.op === 'create-subtask') {
+        safe.summary = 'Split from ' + operation.parentKey;
+        safe.description = 'Split approved work from ' + operation.parentKey + '.';
+      }
+      return safe;
+    });
     const results = [];
     try {
       for (let index = 0; index < operations.length; index += 1) {
         const operation = operations[index];
         const signature = operationSignature(operation);
+        const originalSignature = operationSignature(originalOperations[index]);
         // A retry after a partial failure skips the writes that already landed.
-        const done = completed.find((entry) => entry.index === index && entry.signature === signature);
+        const redactedWrite = signature !== originalSignature;
+        const done = completed.find((entry) => entry.index === index
+          && (entry.signature === signature || entry.signature === originalSignature
+            || ((redactedWrite || (typeof entry.signature === 'string'
+              && (entry.signature.includes('Sprint Sentinel applied an approved fix')
+                || entry.signature.includes('Split approved work from'))))
+              && sameOperationTarget(entry.signature, operation))));
         if (done) {
           results.push(done.result);
           continue;
         }
         const result = await deps.jira.execute(operation);
-        results.push(result);
-        completed.push({ index, signature, result });
+        const safeResult = redactedWrite && result && typeof result === 'object'
+          ? { op: operation.op, ok: true, ...(result.issueKey && projectKeyFromIssueKey(result.issueKey) === key ? { issueKey: result.issueKey } : {}) }
+          : result;
+        results.push(safeResult);
+        completed.push({ index, signature, result: safeResult });
       }
     } catch (error) {
       error.completedOps = completed;

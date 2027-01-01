@@ -17,6 +17,8 @@ import {
 } from './lib/ids.js';
 import { shouldRescan } from './lib/time.js';
 import { createRuntime } from './runtime/deps.js';
+import { linkedDataForUser } from './runtime/linked.js';
+import { collectLinkedIssues, transformLinked } from './lib/linked.js';
 import {
   DENIED_ADMIN,
   DENIED_APP_ADMIN,
@@ -75,13 +77,47 @@ function issueSlice(view, issueKey) {
   };
 }
 
+// Error messages can repeat content from a stored proposal or a Jira response.
+async function decisionForUser(context, projectKey, runtime, result) {
+  if (result.ok && !result.proposal) return result;
+  const proposals = await runtime.store.listProposals(projectKey);
+  const snapshot = await runtime.store.getSnapshot(projectKey);
+  const visible = await linkedDataForUser(context, projectKey, {
+    result,
+    proposals,
+    risks: snapshot?.risks || [],
+  });
+  return visible.result;
+}
+
+// Shared status can contain errors originating in another project's scan.
+async function sharedStatusForUser(context, runtime, status) {
+  const errors = [status?.lastError, status?.grok?.lastError, status?.graph?.lastError, status?.digest?.lastError];
+  if (!errors.some(Boolean)) return status;
+  const source = status?.lastProjectKey;
+  if (!source) return status;
+  const snapshot = await runtime.store.getSnapshot(source);
+  if (!collectLinkedIssues(snapshot?.risks || [], source).size) return status;
+  // Global status does not need live details, so redact these error messages for every reader.
+  const links = collectLinkedIssues(snapshot.risks, source);
+  return transformLinked(status, source, { mode: 'shared', links });
+}
+
 async function buildProjectView(projectKey, context) {
   const runtime = await createRuntime();
   const config = await runtime.store.getConfig();
-  const status = await runtime.store.getStatus();
+  const status = await sharedStatusForUser(context, runtime, await runtime.store.getStatus());
   const snapshot = projectKey ? await runtime.store.getSnapshot(projectKey) : null;
   const proposals = projectKey ? await runtime.store.listProposals(projectKey) : [];
   const audit = projectKey ? await runtime.store.listAudit(projectKey) : [];
+  const data = await linkedDataForUser(context, projectKey, {
+    status,
+    sprint: snapshot?.sprint || null,
+    risks: snapshot?.risks || [],
+    proposals: (proposals || []).filter((proposal) => proposal.status === 'pending' || proposal.status === 'failed'),
+    audit: (audit || []).slice(0, 20),
+    graph: snapshot?.graph || status?.graph || null,
+  });
   return {
     projectKey,
     watched: Boolean(projectKey && (config.projects || []).includes(projectKey)),
@@ -91,14 +127,14 @@ async function buildProjectView(projectKey, context) {
       // Only list watched projects the calling user can browse.
       projects: context ? await browsableProjects(context, config.projects || []) : config.projects || [],
     },
-    status,
-    sprint: snapshot?.sprint || null,
+    status: data.status,
+    sprint: data.sprint,
     scannedAt: snapshot?.scannedAt || null,
     source: snapshot?.source || status?.grok?.lastSource || null,
-    risks: snapshot?.risks || [],
-    proposals: (proposals || []).filter((proposal) => proposal.status === 'pending' || proposal.status === 'failed'),
-    audit: (audit || []).slice(0, 20),
-    graph: snapshot?.graph || status?.graph || null,
+    risks: data.risks,
+    proposals: data.proposals,
+    audit: data.audit,
+    graph: data.graph,
   };
 }
 
@@ -123,7 +159,7 @@ resolver.define('getConfluenceView', async ({ context }) => {
   if (!isLicensed(context)) throw new Error(UNLICENSED_MESSAGE);
   const runtime = await createRuntime();
   const config = await runtime.store.getConfig();
-  const status = await runtime.store.getStatus();
+  const status = await sharedStatusForUser(context, runtime, await runtime.store.getStatus());
   const projects = [];
   for (const projectKey of await browsableProjects(context, config.projects || [])) {
     const snapshot = await runtime.store.getSnapshot(projectKey);
@@ -156,7 +192,12 @@ resolver.define('scanNow', async ({ payload, context }) => {
   const view = await buildProjectView(projectKey, context);
   const issueKey = issueFromContext(context, payload);
   const body = issueKey ? issueSlice(view, issueKey) : view;
-  return { ...body, scanError: result.ok ? null : result.error };
+  if (result.ok) return { ...body, scanError: null };
+  const safeError = await linkedDataForUser(context, projectKey, {
+    error: result.error ?? null,
+    risks: (await runtime.store.getSnapshot(projectKey))?.risks || [],
+  });
+  return { ...body, scanError: safeError.error };
 });
 
 resolver.define('setWatch', async ({ payload, context }) => {
@@ -202,13 +243,13 @@ resolver.define('decide', async ({ payload, context }) => {
   if (!projectKey || !payload?.proposalId) throw new Error('Choose a proposal to approve or dismiss.');
   if (!(await canBrowseProject(context, projectKey))) throw new Error(DENIED_BROWSE);
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
-  const result = await decideAndApply({
+  const result = await decisionForUser(context, projectKey, runtime, await decideAndApply({
     projectKey,
     proposalId: payload.proposalId,
     decision: payload.decision,
     actor: actorFrom(context),
     deps: runtime,
-  });
+  }));
   const view = await buildProjectView(projectKey, context);
   const issueKey = issueFromContext(context, payload);
   const body = issueKey ? issueSlice(view, issueKey) : view;
@@ -233,7 +274,7 @@ resolver.define('writeDigest', async ({ payload, context }) => {
     const view = await buildProjectView(projectKey, context);
     return { ...view, digestError: result.ok ? null : result.error };
   }
-  const status = await runtime.store.getStatus();
+  const status = await sharedStatusForUser(context, runtime, await runtime.store.getStatus());
   const config = await runtime.store.getConfig();
   const visible = await browsableProjects(context, config.projects || []);
   return {
@@ -328,12 +369,17 @@ export async function actionScanProject(payload, context) {
   if (!(await canBrowseProject(context, projectKey))) return { error: DENIED_BROWSE };
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
   const result = await runScan({ projectKey, deps: runtime, force: true });
-  if (!result.ok) return { error: result.error, projectKey };
+  if (!result.ok) {
+    const snapshot = await runtime.store.getSnapshot(projectKey);
+    const visible = await linkedDataForUser(context, projectKey, { error: result.error ?? null, risks: snapshot?.risks || [] });
+    return { error: visible.error, projectKey };
+  }
+  const visible = await linkedDataForUser(context, projectKey, { risks: result.risks || [], proposals: result.proposals || [] });
   return {
     projectKey,
     source: result.explained?.source || 'fallback',
     model: result.explained?.model || null,
-    risks: (result.risks || []).map(riskSummary),
+    risks: (visible.risks || []).map(riskSummary),
     note: 'Nothing was changed. Ask the user to approve a proposal before calling approve-fix.',
   };
 }
@@ -348,10 +394,14 @@ export async function actionExplainIssue(payload, context) {
   let snapshot = await runtime.store.getSnapshot(projectKey);
   if (!snapshot?.scannedAt || shouldRescan(snapshot.scannedAt, new Date().toISOString())) {
     const result = await runScan({ projectKey, deps: runtime, force: true });
-    if (!result.ok) return { error: result.error };
+    if (!result.ok) {
+      const visible = await linkedDataForUser(context, projectKey, { error: result.error ?? null, risks: snapshot?.risks || [] });
+      return { error: visible.error };
+    }
     snapshot = await runtime.store.getSnapshot(projectKey);
   }
-  const risks = (snapshot?.risks || []).filter((risk) => risk.issueKey === issueKey || (risk.evidence?.issueKeys || []).includes(issueKey));
+  const visible = await linkedDataForUser(context, projectKey, { risks: snapshot?.risks || [] });
+  const risks = (visible.risks || []).filter((risk) => risk.issueKey === issueKey || (risk.evidence?.issueKeys || []).includes(issueKey));
   return {
     issueKey,
     source: snapshot?.source || 'fallback',
@@ -367,9 +417,11 @@ export async function actionListPending(payload, context) {
   if (!(await canBrowseProject(context, projectKey))) return { error: DENIED_BROWSE };
   const runtime = await createRuntime();
   const proposals = await runtime.store.listProposals(projectKey);
+  const snapshot = await runtime.store.getSnapshot(projectKey);
+  const visible = await linkedDataForUser(context, projectKey, { proposals, risks: snapshot?.risks || [] });
   return {
     projectKey,
-    proposals: pendingFor(proposals).map((proposal) => ({
+    proposals: pendingFor(visible.proposals).map((proposal) => ({
       id: proposal.id,
       status: proposal.status,
       severity: proposal.severity,
@@ -386,7 +438,7 @@ export async function actionProjectHealth(payload, context) {
   const projectKey = projectFromContext(context, payload);
   if (projectKey && !(await canBrowseProject(context, projectKey))) return { error: DENIED_BROWSE };
   const runtime = await createRuntime();
-  const status = await runtime.store.getStatus();
+  const status = await sharedStatusForUser(context, runtime, await runtime.store.getStatus());
   const config = await runtime.store.getConfig();
   return {
     projectKey,
@@ -406,7 +458,8 @@ export async function actionGraphContext(payload, context) {
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
   const snapshot = await runtime.store.getSnapshot(projectKey);
   if (!snapshot) return { projectKey, graph: null, note: 'Run a check before asking for Teamwork Graph context.' };
-  return { projectKey, graph: snapshot.graph || null, source: snapshot.source };
+  const visible = await linkedDataForUser(context, projectKey, { graph: snapshot.graph || null, risks: snapshot.risks || [] });
+  return { projectKey, graph: visible.graph || null, source: snapshot.source };
 }
 
 export async function actionProposeFix(payload, context) {
@@ -417,10 +470,11 @@ export async function actionProposeFix(payload, context) {
   if (!(await canBrowseProject(context, projectKey))) return { error: DENIED_BROWSE };
   const runtime = await createRuntime();
   const snapshot = await runtime.store.getSnapshot(projectKey);
-  const risk = (snapshot?.risks || []).find((item) => item.id === riskId);
-  if (!risk) return { error: `No current risk ${riskId}. Run scan-project again.` };
   const proposals = await runtime.store.listProposals(projectKey);
-  const existing = proposals.find((proposal) => proposal.riskId === riskId && (proposal.status === 'pending' || proposal.status === 'failed'));
+  const visible = await linkedDataForUser(context, projectKey, { risks: snapshot?.risks || [], proposals });
+  const risk = (visible.risks || []).find((item) => item.id === riskId);
+  if (!risk) return { error: `No current risk ${riskId}. Run scan-project again.` };
+  const existing = (visible.proposals || []).find((proposal) => proposal.riskId === riskId && (proposal.status === 'pending' || proposal.status === 'failed'));
   return {
     proposed: true,
     applied: false,
@@ -440,13 +494,13 @@ export async function actionApproveFix(payload, context) {
   if (!projectKey || !payload?.proposalId) return { applied: false, error: 'Provide the project key and proposal id.' };
   if (!(await canBrowseProject(context, projectKey))) return { applied: false, error: DENIED_BROWSE };
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
-  const result = await decideAndApply({
+  const result = await decisionForUser(context, projectKey, runtime, await decideAndApply({
     projectKey,
     proposalId: payload.proposalId,
     decision: 'approve',
     actor: actorFrom(context),
     deps: runtime,
-  });
+  }));
   return {
     applied: Boolean(result.ok),
     error: result.error || null,
@@ -463,13 +517,13 @@ export async function actionDismissFix(payload, context) {
   if (!projectKey || !payload?.proposalId) return { dismissed: false, error: 'Provide the project key and proposal id.' };
   if (!(await canBrowseProject(context, projectKey))) return { dismissed: false, error: DENIED_BROWSE };
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
-  const result = await decideAndApply({
+  const result = await decisionForUser(context, projectKey, runtime, await decideAndApply({
     projectKey,
     proposalId: payload.proposalId,
     decision: 'dismiss',
     actor: actorFrom(context),
     deps: runtime,
-  });
+  }));
   return { dismissed: Boolean(result.ok), error: result.error || null };
 }
 
