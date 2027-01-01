@@ -183,10 +183,10 @@ test('connection events and graph documents stay explicit', () => {
   assert.equal(readConnectionEvent({ body: { action: 'CREATED', connectionId: 'conn-1', name: 'Sprint Sentinel' } }).connectionId, 'conn-1');
   assert.throws(() => buildDigestDocument({ id: 'doc', title: 'Digest', text: 'hello', now: NOW }), /URL/);
   const document = buildDigestDocument({
-    id: 'doc', title: 'Digest', text: 'hello', url: 'https://levelup.atlassian.net/wiki/pages/1', now: NOW,
+    id: 'doc', title: 'Digest', text: 'hello', url: 'https://levelup.atlassian.net/wiki/pages/1', now: NOW, readerAccountId: 'admin',
   });
   assert.equal(document['atlassian:document'].type.category, 'DOCUMENT');
-  assert.equal(document.permissions[0].accessControls[0].principals[0].type, 'ATLASSIAN_WORKSPACE');
+  assert.deepEqual(document.permissions, [{ accessControls: [{ principals: [{ type: 'USER', atlassianAccountId: 'admin' }] }] }]);
   const assigned = readAssignedWork({
     data: { atlassianUserAssignedJiraWorkItems: { edges: [{ node: { title: 'Other project' } }, { node: { title: 'This one' } }] } },
   });

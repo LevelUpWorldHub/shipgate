@@ -169,6 +169,14 @@ resolver.define('setWatch', async ({ payload, context }) => {
   return buildProjectView(projectKey, context);
 });
 
+// Remember the verified global admin so scheduled digests and reconnections use the same restricted reader.
+async function rememberDigestAdmin(runtime, context) {
+  const config = await runtime.store.getConfig();
+  if (config.graphDigestAdmin !== context.accountId) {
+    await runtime.store.saveConfig({ ...config, graphDigestAdmin: context.accountId });
+  }
+}
+
 resolver.define('saveSettings', async ({ payload, context }) => {
   if (!isLicensed(context)) throw new Error(UNLICENSED_MESSAGE);
   if (!(await canAdministerApp(context))) throw new Error(DENIED_APP_ADMIN);
@@ -181,6 +189,7 @@ resolver.define('saveSettings', async ({ payload, context }) => {
       overloadIssueCount: payload?.overloadIssueCount,
     },
   });
+  await rememberDigestAdmin(runtime, context);
   const projectKey = projectFromContext(context, payload);
   if (!projectKey) return { saved: true };
   if (!(await canBrowseProject(context, projectKey))) return { saved: true };
@@ -214,9 +223,11 @@ resolver.define('writeDigest', async ({ payload, context }) => {
   if (payload?.spaceKey) {
     await saveSettings({ store: runtime.store, spaceKey: payload.spaceKey });
   }
+  await rememberDigestAdmin(runtime, context);
   const result = await writeDigest({
     deps: runtime,
     projectKeys: projectKey ? [projectKey] : undefined,
+    adminAccountId: context.accountId,
   });
   if (projectKey) {
     const view = await buildProjectView(projectKey, context);
@@ -470,8 +481,9 @@ export async function actionWriteDigest(payload, context) {
   if (!(await canAdministerApp(context))) return { written: false, error: DENIED_APP_ADMIN };
   const runtime = await createRuntime({ preferUser: true, cloudId: cloudIdFrom(context) });
   if (payload?.spaceKey) await saveSettings({ store: runtime.store, spaceKey: payload.spaceKey });
+  await rememberDigestAdmin(runtime, context);
   const projectKey = projectFromContext(context, payload);
-  const result = await writeDigest({ deps: runtime, projectKeys: projectKey ? [projectKey] : undefined });
+  const result = await writeDigest({ deps: runtime, projectKeys: projectKey ? [projectKey] : undefined, adminAccountId: context.accountId });
   return { written: Boolean(result.ok), error: result.error || null, page: result.page || null };
 }
 
@@ -498,12 +510,14 @@ export async function onConnectionChange(event, context) {
     const status = await runtime.store.getStatus();
     if (status?.digest?.url) {
       const connected = await createRuntime();
+      const config = await connected.store.getConfig();
       await connected.graph.ingest({
         id: `sprint-sentinel-${String(status.digest.title || 'digest').slice(-10)}`,
         title: status.digest.title || 'Sprint Sentinel digest',
         text: status.digest.title || 'Sprint Sentinel is connected.',
         url: status.digest.url,
         now: new Date().toISOString(),
+        readerAccountId: typeof config.graphDigestAdmin === 'string' ? config.graphDigestAdmin : null,
       });
     }
   } catch (error) {

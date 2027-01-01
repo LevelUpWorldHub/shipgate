@@ -56,6 +56,12 @@ Exit 0 is GO, 2 is CONDITIONAL, 3 is NO-GO, 1 is an error. The CLI scores the de
 
 Blast radius walks “who depends on me,” not the service’s own dependencies, so a token rotation does not inherit the ledger’s blast. Cycles stop. A blast is wide when two or more direct consumers are tier 1 or tier 2, or when there are three or more direct consumers.
 
+## Sprint Sentinel access
+
+Only a global Jira administrator can change app-wide Sprint Sentinel settings (digest space and thresholds) or publish a digest. A project administrator can start or stop watching their own project.
+
+The Confluence copy of a digest follows the permissions of the configured Confluence space. The Teamwork Graph copy is visible only to the Jira administrator who last saved the settings or published a digest; scheduled digests and connector reconnections use that same administrator. If no such administrator has been recorded, Teamwork Graph ingestion is skipped until one saves the settings. Changing administrators updates subsequent ingestions, but earlier documents already sent to Teamwork Graph keep their previous permissions unless the same daily document is overwritten. Before deploying, review any digest destination saved by a project administrator under the previous rules.
+
 ## Develop
 
 ```bash

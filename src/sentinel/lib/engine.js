@@ -252,7 +252,7 @@ async function decideLocked({ key, proposalId, decision, actor, deps, now }) {
   }
 }
 
-export async function writeDigest({ deps, now = new Date().toISOString(), projectKeys }) {
+export async function writeDigest({ deps, now = new Date().toISOString(), projectKeys, adminAccountId }) {
   const config = await deps.store.getConfig();
   const keys = (projectKeys && projectKeys.length ? projectKeys : config.projects).map(normalizeProjectKey).filter(Boolean);
   if (!config.spaceKey) {
@@ -270,6 +270,7 @@ export async function writeDigest({ deps, now = new Date().toISOString(), projec
       risks: snapshot?.risks || [],
     });
   }
+  const readerAccountId = adminAccountId || (typeof config.graphDigestAdmin === 'string' ? config.graphDigestAdmin : null);
   const status = await deps.store.getStatus();
   const rendered = renderDigest({ projects, now, status });
   try {
@@ -287,6 +288,7 @@ export async function writeDigest({ deps, now = new Date().toISOString(), projec
           text: rendered.text,
           url: page.url,
           now,
+          readerAccountId,
         });
       } catch (error) {
         graphIngest = { ok: false, error: error.message };
@@ -299,6 +301,7 @@ export async function writeDigest({ deps, now = new Date().toISOString(), projec
         lastPageId: page.id,
         title: rendered.title,
         url: page.url,
+        readerAccountId,
         graphIngest,
       },
     });

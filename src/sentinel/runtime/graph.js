@@ -11,11 +11,14 @@ export function createGraphClient({ connectionId, cloudId } = {}) {
         return response.json();
       }, { cloudId, overloadCount: options.overloadCount });
     },
-    async ingest({ id, title, text, url, now }) {
+    async ingest({ id, title, text, url, now, readerAccountId }) {
       if (!connectionId) {
         return { ok: false, skipped: true, reason: 'Connect Sprint Sentinel in Teamwork Graph before digests are ingested.' };
       }
-      const document = buildDigestDocument({ id, title, text, url, now });
+      if (typeof readerAccountId !== 'string' || !readerAccountId.trim()) {
+        return { ok: false, skipped: true, reason: 'A Jira admin must save Sprint Sentinel settings before digests are ingested.' };
+      }
+      const document = buildDigestDocument({ id, title, text, url, now, readerAccountId });
       const response = await graph.setObjects({
         objects: [document],
         connectionId,

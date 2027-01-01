@@ -275,3 +275,18 @@ test('point 2: permission checks run as the calling user', async () => {
   assert.ok(state.permissionCalls.length > 0);
   assert.ok(state.permissionCalls.every((c) => c.user === 'member'));
 });
+
+test('point 1: only a verified global admin becomes the Teamwork Graph digest reader', async () => {
+  await call('saveSettings', { projectKey: 'PROJ', spaceKey: 'EVIL', graphDigestAdmin: 'projadmin' }, 'projadmin');
+  assert.equal(kv.get('config').graphDigestAdmin, undefined);
+  const saved = await call('saveSettings', { projectKey: 'PROJ', spaceKey: 'DOCS', graphDigestAdmin: 'projadmin' }, 'admin');
+  assert.equal(saved.ok, true, saved.error);
+  assert.equal(kv.get('config').graphDigestAdmin, 'admin');
+  await call('setWatch', { projectKey: 'PROJ', watch: false }, 'projadmin');
+  assert.equal(kv.get('config').graphDigestAdmin, 'admin');
+  state.users.admin2 = { globalAdmin: true };
+  await call('writeDigest', { projectKey: 'PROJ' }, 'admin2');
+  assert.equal(kv.get('config').graphDigestAdmin, 'admin2');
+  await action('actionWriteDigest', { confirm: true, projectKey: 'PROJ' }, 'admin');
+  assert.equal(kv.get('config').graphDigestAdmin, 'admin');
+});
