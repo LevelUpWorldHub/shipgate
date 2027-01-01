@@ -28,7 +28,15 @@ export function parseInput(payload: unknown, context?: unknown): ParsedInput {
   const projectFromPayload = firstString(body.projectKey, asRecord(ctx.jira)?.projectKey, extensionIssue ? null : null);
   const extensionProject = asRecord(asRecord(asRecord(context)?.extension)?.project);
   const projectKeyRaw = projectFromPayload ?? str(extensionProject?.key) ?? (issueKey ? issueKey.split('-')[0] : null);
-  const cloud = firstString(body.cloudId, ctx.cloudId, asRecord(context)?.cloudId);
+  // The Forge invocation context is trusted. Payload values are used only when it has no cloud id
+  // (some Rovo actions include the app context only in payload.context).
+  const forgeContext = asRecord(context);
+  const cloud = firstString(
+    forgeContext?.cloudId,
+    asRecord(forgeContext?.extension)?.cloudId,
+    asRecord(body.context)?.cloudId,
+    body.cloudId,
+  );
   return {
     issueKey,
     projectKey: projectKeyRaw ? assertProjectKey(projectKeyRaw) : null,
