@@ -565,7 +565,7 @@ export async function onConnectionChange(event, context) {
     if (status?.digest?.url) {
       const connected = await createRuntime();
       const config = await connected.store.getConfig();
-      await connected.graph.ingest({
+      const ingested = await connected.graph.ingest({
         id: `sprint-sentinel-${String(status.digest.title || 'digest').slice(-10)}`,
         title: status.digest.title || 'Sprint Sentinel digest',
         text: status.digest.title || 'Sprint Sentinel is connected.',
@@ -573,6 +573,12 @@ export async function onConnectionChange(event, context) {
         now: new Date().toISOString(),
         readerAccountId: typeof config.graphDigestAdmin === 'string' ? config.graphDigestAdmin : null,
       });
+      if (ingested?.adminVerificationFailed) {
+        const current = await connected.store.getStatus();
+        await connected.store.mergeStatus({
+          digest: { ...current.digest, readerAccountId: null, lastError: ingested.error, graphIngest: ingested },
+        });
+      }
     }
   } catch (error) {
     console.error('Teamwork Graph ingest failed', error);

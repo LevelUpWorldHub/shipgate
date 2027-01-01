@@ -380,6 +380,7 @@ export async function writeDigest({ deps, now = new Date().toISOString(), projec
           url: page.url,
           now,
           readerAccountId,
+          ...(adminAccountId ? { currentUserAccountId: adminAccountId } : {}),
         });
       } catch (error) {
         graphIngest = { ok: false, error: error.message };
@@ -392,7 +393,7 @@ export async function writeDigest({ deps, now = new Date().toISOString(), projec
         lastPageId: page.id,
         title: rendered.title,
         url: page.url,
-        readerAccountId,
+        readerAccountId: graphIngest.adminVerificationFailed ? null : readerAccountId,
         graphIngest,
       },
     });

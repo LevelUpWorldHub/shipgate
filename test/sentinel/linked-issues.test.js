@@ -79,6 +79,18 @@ function client(principal) {
     async requestJira(url, options = {}) {
       const u = String(url);
       state.calls.push({ principal, user: currentUser, url: u, options });
+      if (u === '/rest/api/3/permissions/check') {
+        const body = JSON.parse(options.body);
+        const account = state.users[body.accountId] || {};
+        return json(200, {
+          globalPermissions: account.admin && !state.adminCheckFailure ? ['ADMINISTER'] : [],
+          projectPermissions: [],
+        });
+      }
+      if (u.startsWith('/rest/api/3/user?accountId=')) {
+        const accountId = u.split('accountId=')[1];
+        return json(200, { accountId, active: Boolean(state.users[accountId]) });
+      }
       if (u.startsWith('/rest/api/3/mypermissions')) {
         const q = new URL(u, 'https://example.invalid').searchParams;
         const project = q.get('projectKey');
@@ -363,4 +375,19 @@ test('Teamwork Graph titles without a known project are not stored or returned',
   });
   kv.set('snapshot:PROJ', snapshot);
   assert.doesNotMatch(JSON.stringify(await call('getProjectView', { projectKey: 'PROJ' }, 'member')), /GRAPH_PRIVATE_TITLE/);
+});
+
+test('scheduled and reconnection graph writes recheck the remembered admin', async () => {
+  kv.set('config', { ...kv.get('config'), graphDigestAdmin: 'projadmin' });
+  kv.set('status', { ...kv.get('status'), digest: { title: 'Sprint Sentinel digest — 2027-01-01', url: 'https://example.atlassian.net/wiki/1' } });
+
+  await app.scheduledDigest({}, { license });
+  await app.onConnectionChange({ action: 'CREATED', connectionId: 'conn', name: 'test' }, { license });
+  assert.equal(state.graphWrites.length, 2);
+
+  state.users.projadmin.admin = false;
+  await app.scheduledDigest({}, { license });
+  await app.onConnectionChange({ action: 'CREATED', connectionId: 'conn', name: 'test' }, { license });
+  assert.equal(state.graphWrites.length, 2);
+  assert.match(kv.get('status').digest.lastError, /current Jira admin/);
 });
