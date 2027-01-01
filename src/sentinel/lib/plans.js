@@ -1,7 +1,7 @@
 import { truncate } from './text.js';
-import { normalizeIssueKey } from './ids.js';
+import { normalizeIssueKey, projectKeyFromIssueKey } from './ids.js';
 
-export function buildOperations(proposal, { allowedIssueKeys = [] } = {}) {
+export function buildOperations(proposal, { allowedIssueKeys = [], projectKey, removedFromSprint = null } = {}) {
   if (!proposal || proposal.status !== 'approved') {
     throw new Error(`Proposal ${proposal?.id || ''} must be approved before it can change Jira`);
   }
@@ -9,6 +9,23 @@ export function buildOperations(proposal, { allowedIssueKeys = [] } = {}) {
   const issueKey = fix.issueKey || proposal.issueKey;
   const rationale = truncate(fix.rationale || proposal.fixSummary || proposal.explanation || 'Approved in Sprint Sentinel.', 500);
   if (!issueKey) throw new Error('This proposal does not name a Jira issue.');
+  if (projectKey !== undefined) {
+    if (proposal.projectKey != null && proposal.projectKey !== projectKey) {
+      throw new Error('This proposal belongs to a different project. Run a new check before approving it.');
+    }
+    if (typeof issueKey !== 'string' || normalizeIssueKey(issueKey) !== issueKey
+      || projectKeyFromIssueKey(issueKey) !== projectKey) {
+      throw new Error("This proposal names a target issue outside the proposal's project. Run a new check before approving it.");
+    }
+    const inSprint = Array.isArray(allowedIssueKeys) && allowedIssueKeys.includes(issueKey);
+    const alreadyRemoved = fix.kind === 'rescope' && fix.removeFromSprint && removedFromSprint === issueKey;
+    if (!inSprint && !alreadyRemoved) {
+      throw new Error('This proposal names a target issue outside the current sprint. Run a new check before approving it.');
+    }
+    if (fix.kind === 'split' && fix.projectKey && fix.projectKey !== projectKey) {
+      throw new Error('This proposal would create a subtask in a different project. Run a new check before approving it.');
+    }
+  }
   const comment = (text) => ({ op: 'comment', issueKey, text });
 
   if (fix.kind === 'reassign') {

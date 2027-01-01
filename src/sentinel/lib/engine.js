@@ -189,14 +189,16 @@ async function decideLocked({ key, proposalId, decision, actor, deps, now }) {
       return { ok: true, proposal: updated };
     }
     const approved = approveProposal(current, actor, now);
-    let allowedIssueKeys = [];
-    if (approved.fix?.kind === 'unblock' && approved.fix.blockerKeys != null
-      && (!Array.isArray(approved.fix.blockerKeys) || approved.fix.blockerKeys.length)) {
-      // Read the current sprint as the approving principal. This also covers proposals stored before this check existed.
-      const live = normalizeProject({ ...(await deps.jira.loadProject(key)), projectKey: key });
-      allowedIssueKeys = live.issues.map((issue) => issue.key);
-    }
-    const operations = buildOperations(approved, { allowedIssueKeys });
+    // Read the current sprint as the approving principal for every fix kind.
+    // This also covers proposals stored before these checks existed.
+    const live = normalizeProject({ ...(await deps.jira.loadProject(key)), projectKey: key });
+    const allowedIssueKeys = live.issues.map((issue) => issue.key);
+    const target = approved.fix?.issueKey || approved.issueKey;
+    // A rescope that already removed its own issue can finish its remaining comment on retry.
+    const removedFromSprint = approved.fix?.kind === 'rescope'
+      && completed.some((entry) => entry?.signature === operationSignature({ op: 'backlog', issueKey: target }))
+      ? target : null;
+    const operations = buildOperations(approved, { allowedIssueKeys, projectKey: key, removedFromSprint });
     const results = [];
     try {
       for (let index = 0; index < operations.length; index += 1) {
